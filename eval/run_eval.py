@@ -108,12 +108,14 @@ def run_baseline_question(kind: str, llm, profile: str, question: dict, csv_path
     started = time.perf_counter()
     try:
         if kind == "direct":
-            answer, tokens = run_direct(llm, profile, question["question"])
+            answer, tokens, exec_errors = run_direct(llm, profile, question["question"])
         else:
-            answer, tokens = run_single_shot(llm, profile, question["question"], csv_path)
+            answer, tokens, exec_errors = run_single_shot(
+                llm, profile, question["question"], csv_path
+            )
         error_kind = "none" if answer else "no_answer"
     except Exception as exc:
-        answer, tokens, error_kind = None, 0, f"exception: {exc}"
+        answer, tokens, exec_errors, error_kind = None, 0, 0, f"exception: {exc}"
 
     passed = check(answer, question["expected"], question["answer_type"], question.get("tol", 0.0))
     return {
@@ -124,7 +126,7 @@ def run_baseline_question(kind: str, llm, profile: str, question: dict, csv_path
         "expected": question["expected"],
         "passed": passed,
         "steps": 1,
-        "exec_errors": 0,
+        "exec_errors": exec_errors,
         "error_kind": error_kind,
         "stop_reason": kind,
         "wall_ms": int((time.perf_counter() - started) * 1000),
@@ -249,6 +251,12 @@ def to_markdown(report: dict) -> str:
 # 主流程
 # ---------------------------------------------------------------------------
 def main() -> int:
+    # Windows 控制台默认是 GBK，遇到 ✓ 之类的字符会直接抛 UnicodeEncodeError
+    try:
+        sys.stdout.reconfigure(errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
     parser = argparse.ArgumentParser(description="运行数据分析 Agent 评测")
     parser.add_argument("--questions", type=Path, default=HERE / "questions.jsonl")
     parser.add_argument(
@@ -259,6 +267,11 @@ def main() -> int:
     parser.add_argument("--max-steps", type=int, default=0, help="覆盖 AGENT_MAX_STEPS")
     parser.add_argument("--concurrency", type=int, default=4)
     parser.add_argument("--model", default="", help="覆盖 DEEPSEEK_MODEL")
+    parser.add_argument(
+        "--tag",
+        default="clean",
+        help="给报告打标签，用来区分不同数据集（如 dirty），不参与评测逻辑",
+    )
     parser.add_argument(
         "--baseline",
         choices=["none", "direct", "single_shot"],
@@ -299,7 +312,10 @@ def main() -> int:
         "single_shot": "基线：单次执行（不重试）",
     }[args.baseline]
 
-    print(f"模型 {settings.model}，{agent_name}，{len(questions)} 题，并发 {args.concurrency}")
+    print(
+        f"模型 {settings.model}，{agent_name}，{len(questions)} 题，"
+        f"并发 {args.concurrency}，数据集 [{args.tag}]"
+    )
 
     started = time.perf_counter()
     rows: list[dict] = []
@@ -316,7 +332,7 @@ def main() -> int:
         for done, future in enumerate(as_completed(futures), start=1):
             row = future.result()
             rows.append(row)
-            mark = "✓" if row["passed"] else "✗"
+            mark = "PASS" if row["passed"] else "FAIL"
             print(
                 f"[{done:>3}/{len(questions)}] {mark} {row['id']} "
                 f"({row['steps']} 步, {row['wall_ms']} ms) {row['question'][:34]}"
@@ -326,6 +342,7 @@ def main() -> int:
     meta = {
         "agent": agent_name,
         "baseline": args.baseline,
+        "tag": args.tag,
         "model": settings.model,
         "max_steps": max_steps,
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -340,8 +357,9 @@ def main() -> int:
     args.out_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d_%H%M%S")
     suffix = args.baseline if args.baseline != "none" else "agent"
-    json_path = args.out_dir / f"report_{suffix}_{stamp}.json"
-    md_path = args.out_dir / f"report_{suffix}_{stamp}.md"
+    stem = f"{suffix}_{args.tag}" if args.tag != "clean" else suffix
+    json_path = args.out_dir / f"report_{stem}_{stamp}.json"
+    md_path = args.out_dir / f"report_{stem}_{stamp}.md"
     json_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     md_path.write_text(to_markdown(report), encoding="utf-8")
 

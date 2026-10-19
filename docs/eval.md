@@ -58,6 +58,39 @@ add("q010", "dev", "按实付金额统计，总销售额最高的城市是哪个
 
 不手敲数字，因为手敲一定会错，而且改了数据集之后无法自动同步。
 
+## 脏数据题集
+
+干净数据上模型几乎一次就能写对，测不出"自纠错"的价值。所以又派生了一份
+`orders_dirty.csv`（`make_dirty_dataset.py`，同一份数据、同一个种子）：
+
+| 脏法 | 比例 | 会引发什么 |
+|---|---|---|
+| 金额变成 `￥1,234.50` 文本 | 全部金额列 | 直接加减/求均值会抛 `TypeError` |
+| 实付金额空单元格 | 3% | 需要 `errors="coerce"`，否则转换报错 |
+| 时间混用 `2025-03-04 12:30:00` 与 `2025/03/04 12:30` | 40% | `pd.to_datetime` 默认推断会抛 `ValueError` |
+| 城市名首尾空格 | 35% | groupby 会把同一城市拆成两组（静默出错） |
+| 退款列 `True/是/Y/False/否/N` | 全部 | 直接比较 True 会少算（静默出错） |
+| 整行重复 | 2.4% | 所有计数和求和偏大（静默出错） |
+
+17 道题（dev 12 / holdout 5），覆盖去重计数、金额聚合、比例、时间序列、
+交叉分组和缺失值计数。**题目只写业务口径**（"按 order_id 去重""缺失不要推算"），
+不提示 ￥、混合日期、空格这些技术细节——模型要么从数据概况里发现，
+要么从第一次执行的 traceback 里学到。这正是 Agent 循环要解决的问题。
+
+清洗口径固定在 `build_dirty_questions.py` 的 `clean()` 里，标准答案由它算出：
+
+```python
+data = df.drop_duplicates(subset=["order_id"], keep="first")
+for col in ("amount", "discount", "pay_amount"):
+    text = data[col].astype("string")
+    for symbol in ("￥", "¥", ","):
+        text = text.str.replace(symbol, "", regex=False)
+    data[col] = pd.to_numeric(text, errors="coerce")
+data["city"] = data["city"].astype("string").str.strip()
+data["order_time"] = pd.to_datetime(data["order_time"], format="mixed")
+data["refunded"] = data["refunded"].map(lambda v: v in _REFUND_TRUE).astype(bool)
+```
+
 ### 并列怎么办
 
 生成题集时用临时脚本检查过所有 Top-N 的边界：只有"订单数最多的 3 个商家"这一处
@@ -97,11 +130,22 @@ add("q010", "dev", "按实付金额统计，总销售额最高的城市是哪个
 - **token 消耗**
 - **结果分布**：按 `ErrorKind` 互斥统计
 
-### 关于置信区间
+### 关于置信区间与多次运行
 
 63 题在 80% 准确率附近的 95% 置信区间约为 ±10 个百分点。
 这意味着**两次跑出来的 1~2 个百分点差异是噪声**，不要过度解读。
 想收窄到 ±5 个百分点，需要大约 250 题。
+
+17 题的脏数据子集更不稳定：实测同一配置三次运行分别出现过
+76.5% / 52.9% / 64.7%。所以 `update_readme.py` 不报"最好的一次"，
+而是把同一配置的多次运行**按每次作答合并**：
+
+```
+合并准确率 = 各次答对题数之和 / 各次作答次数之和
+```
+
+置信区间也按合并后的样本量计算。每次运行的明细仍然列在
+`docs/results.md` 里，方便看出波动。
 
 ## 复现
 
@@ -109,10 +153,22 @@ add("q010", "dev", "按实付金额统计，总销售额最高的城市是哪个
 python eval/make_dataset.py
 python eval/build_questions.py
 python eval/run_eval.py --concurrency 4
+python eval/run_eval.py --baseline single_shot --concurrency 4
+python eval/run_eval.py --baseline direct --concurrency 4
+
+python eval/make_dirty_dataset.py
+python eval/build_dirty_questions.py
+python eval/run_eval.py --tag dirty --concurrency 4 \
+  --dataset eval/datasets/orders_dirty.csv \
+  --questions eval/questions_dirty.jsonl
+# 再用 --baseline single_shot / direct 各跑一遍
+
+python eval/update_readme.py
 ```
 
-结果写到 `eval/results/report_agent_<时间戳>.{json,md}`，
+结果写到 `eval/results/report_<方案>[_<标签>]_<时间戳>.{json,md}`，
 `json` 里保留了每一题的答案、期望值、步数、耗时和终止原因，方便逐题复盘。
+`update_readme.py` 会合并同一配置的多次运行，更新 README 和 `docs/results.md`。
 
 ## 加一道题
 

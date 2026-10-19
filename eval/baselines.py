@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import prompts                      # noqa: E402
-from app.parser import extract_code, extract_final  # noqa: E402
+from app.parser import extract_code, extract_final, strip_code  # noqa: E402
 from app.sandbox import LocalSandbox, new_run_dir   # noqa: E402
 
 DIRECT_SYSTEM = """你是一个数据分析助手。下面是要分析的数据表概况：
@@ -31,23 +31,26 @@ TRANSCRIBE_PROMPT = (
     "FINAL_ANSWER: <答案>"
 )
 
+TRANSCRIBE_RETRY = "只输出一行 FINAL_ANSWER: <答案>，不要写任何代码。"
+
 
 def _fallback_answer(reply: str) -> str | None:
     final = extract_final(reply)
     if final:
         return final
-    text = reply.strip()
+    # 去掉代码块再兜底：否则模型回一句 "```python" 会被当成答案
+    text = strip_code(reply).strip()
     return text.splitlines()[0][:500] if text else None
 
 
-def run_direct(llm, profile: str, question: str) -> tuple[str | None, int]:
+def run_direct(llm, profile: str, question: str) -> tuple[str | None, int, int]:
     """一次调用，不给执行能力。"""
     messages = [
         {"role": "system", "content": DIRECT_SYSTEM.format(profile=profile)},
         {"role": "user", "content": question},
     ]
     reply, usage = llm.chat(messages)
-    return _fallback_answer(reply), int(usage.get("total_tokens", 0))
+    return _fallback_answer(reply), int(usage.get("total_tokens", 0)), 0
 
 
 def run_single_shot(
@@ -56,8 +59,12 @@ def run_single_shot(
     question: str,
     csv_path: str | Path,
     timeout: float = 20.0,
-) -> tuple[str | None, int]:
-    """一次代码执行，不给第二步机会。"""
+) -> tuple[str | None, int, int]:
+    """一次代码执行，不给第二步机会。
+
+    返回值里带上执行是否失败：基线也需要被公平地记录，
+    否则"单次执行 100%"可能掩盖了"其实代码报错了、模型在瞎猜"。
+    """
     messages = [
         {"role": "system", "content": prompts.SYSTEM_PROMPT.format(profile=profile)},
         {"role": "user", "content": question},
@@ -67,14 +74,15 @@ def run_single_shot(
 
     code = extract_code(reply)
     if code is None:
-        return _fallback_answer(reply), tokens
+        return _fallback_answer(reply), tokens, 0
 
     run_dir = new_run_dir("baseline")
     try:
         with LocalSandbox(csv_path, run_dir, timeout=timeout) as box:
             result = box.run(code)
     except Exception:
-        return None, tokens
+        return None, tokens, 1
+    exec_errors = 0 if result.ok else 1
 
     observation = prompts.observation(
         ok=result.ok,
@@ -91,4 +99,15 @@ def run_single_shot(
 
     reply2, usage2 = llm.chat(messages)
     tokens += int(usage2.get("total_tokens", 0))
-    return _fallback_answer(reply2), tokens
+    answer = _fallback_answer(reply2)
+
+    # 模型有时会无视"直接回答"，又写一段代码。再问一次不算"重试执行"，
+    # 只是把转述这一步做完整——否则该基线会因为格式问题而不是能力问题丢分。
+    if answer is None:
+        messages.append({"role": "assistant", "content": reply2})
+        messages.append({"role": "user", "content": TRANSCRIBE_RETRY})
+        reply3, usage3 = llm.chat(messages)
+        tokens += int(usage3.get("total_tokens", 0))
+        answer = _fallback_answer(reply3)
+
+    return answer, tokens, exec_errors

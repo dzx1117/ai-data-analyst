@@ -133,7 +133,10 @@ class DataAnalystAgent:
                     step.result = execution
                     result.charts.extend(execution.charts)
 
-                    if final is not None:
+                    # 代码执行成功时，同一轮给出的答案才可信。
+                    # 执行失败还带 FINAL_ANSWER，多半是模型先猜了一个数，
+                    # 采信它等于把"猜对"记成"算对"。
+                    if final is not None and execution.ok:
                         answer = final
                         stop_reason = "final_answer"
                         error_kind = ErrorKind.NONE
@@ -155,6 +158,11 @@ class DataAnalystAgent:
                         observation += (
                             "\n（注意：解释器刚刚重启过，之前定义的变量已丢失，"
                             "`df` 已重新加载。）"
+                        )
+                    if final is not None and not execution.ok:
+                        observation += (
+                            "\n\n（这段代码执行失败了，本轮回复里的 FINAL_ANSWER "
+                            "不予采信。请先修正代码，再根据执行结果作答。）"
                         )
                     if prior == 1:
                         observation += "\n\n" + prompts.STUCK_PROMPT

@@ -69,6 +69,16 @@ def test_retries_after_error_and_reports_observation(tiny_csv):
     assert "失败" in feedback
 
 
+def test_ignores_answer_given_alongside_failed_code(tiny_csv):
+    # 代码报错，同一轮回复里还带了 FINAL_ANSWER —— 不能采信
+    agent, llm = make_agent([BAD_CODE + "\n\n" + FINAL, CODE, FINAL])
+    result = agent.ask("实付总额是多少？", tiny_csv)
+
+    assert result.answer == "100.0"
+    assert len(result.steps) == 3
+    assert "不予采信" in llm.seen[1][-1]["content"]
+
+
 def test_repair_turn_when_no_code_and_no_answer(tiny_csv):
     agent, llm = make_agent(["我先看看这份数据。", FINAL])
     result = agent.ask("实付总额是多少？", tiny_csv)

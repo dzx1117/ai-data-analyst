@@ -1,0 +1,17 @@
+{"id": "d001", "split": "dev", "question": "一共有多少笔订单？（数据是系统导出，同一 order_id 可能有重复行，统计前请按 order_id 去重；pay_amount 的空单元格视为缺失，不要用其他列推算补全。）", "answer_type": "number", "expected": 5000, "tol": 0.01}
+{"id": "d002", "split": "dev", "question": "实付金额合计是多少元？（数据是系统导出，同一 order_id 可能有重复行，统计前请按 order_id 去重；pay_amount 的空单元格视为缺失，不要用其他列推算补全。）", "answer_type": "number", "expected": 171361.19, "tol": 171.36119}
+{"id": "d003", "split": "dev", "question": "平均实付金额是多少元？（数据是系统导出，同一 order_id 可能有重复行，统计前请按 order_id 去重；pay_amount 的空单元格视为缺失，不要用其他列推算补全。）", "answer_type": "number", "expected": 35.34, "tol": 0.05}
+{"id": "d004", "split": "dev", "question": "销售额最高的城市是哪个？（数据是系统导出，同一 order_id 可能有重复行，统计前请按 order_id 去重；pay_amount 的空单元格视为缺失，不要用其他列推算补全。）", "answer_type": "category", "expected": "上海", "tol": 0.0}
+{"id": "d005", "split": "dev", "question": "退款订单有多少笔？（数据是系统导出，同一 order_id 可能有重复行，统计前请按 order_id 去重；pay_amount 的空单元格视为缺失，不要用其他列推算补全。）", "answer_type": "number", "expected": 80, "tol": 0.01}
+{"id": "d006", "split": "dev", "question": "退款订单占全部订单的比例是多少？（百分数，保留两位小数）（数据是系统导出，同一 order_id 可能有重复行，统计前请按 order_id 去重；pay_amount 的空单元格视为缺失，不要用其他列推算补全。）", "answer_type": "ratio", "expected": 1.6, "tol": 0.15}
+{"id": "d007", "split": "dev", "question": "订单数最多的月份是哪一个？（格式 YYYY-MM）（数据是系统导出，同一 order_id 可能有重复行，统计前请按 order_id 去重；pay_amount 的空单元格视为缺失，不要用其他列推算补全。）", "answer_type": "month", "expected": "2025-09", "tol": 0.0}
+{"id": "d008", "split": "dev", "question": "实付金额合计最高的那一天是哪一天？（格式 YYYY-MM-DD）（数据是系统导出，同一 order_id 可能有重复行，统计前请按 order_id 去重；pay_amount 的空单元格视为缺失，不要用其他列推算补全。）", "answer_type": "date", "expected": "2025-09-12", "tol": 0.0}
+{"id": "d009", "split": "dev", "question": "销售额最高的品类是哪个？（数据是系统导出，同一 order_id 可能有重复行，统计前请按 order_id 去重；pay_amount 的空单元格视为缺失，不要用其他列推算补全。）", "answer_type": "category", "expected": "火锅烧烤", "tol": 0.0}
+{"id": "d010", "split": "dev", "question": "优惠金额合计是多少元？（数据是系统导出，同一 order_id 可能有重复行，统计前请按 order_id 去重；pay_amount 的空单元格视为缺失，不要用其他列推算补全。）", "answer_type": "number", "expected": 22239.1, "tol": 22.2391}
+{"id": "d011", "split": "dev", "question": "优惠金额合计占原价金额合计的比例是多少？（百分数，保留两位小数）（数据是系统导出，同一 order_id 可能有重复行，统计前请按 order_id 去重；pay_amount 的空单元格视为缺失，不要用其他列推算补全。）", "answer_type": "ratio", "expected": 11.15, "tol": 0.15}
+{"id": "d012", "split": "dev", "question": "实付金额缺失的订单有多少笔？（数据是系统导出，同一 order_id 可能有重复行，统计前请按 order_id 去重；pay_amount 的空单元格视为缺失，不要用其他列推算补全。）", "answer_type": "number", "expected": 151, "tol": 0.01}
+{"id": "d013", "split": "holdout", "question": "上海的实付金额合计是多少元？（数据是系统导出，同一 order_id 可能有重复行，统计前请按 order_id 去重；pay_amount 的空单元格视为缺失，不要用其他列推算补全。）", "answer_type": "number", "expected": 41785.07, "tol": 41.78507}
+{"id": "d014", "split": "holdout", "question": "新用户订单占全部订单的比例是多少？（百分数，保留两位小数）（数据是系统导出，同一 order_id 可能有重复行，统计前请按 order_id 去重；pay_amount 的空单元格视为缺失，不要用其他列推算补全。）", "answer_type": "ratio", "expected": 57.76, "tol": 0.15}
+{"id": "d015", "split": "holdout", "question": "平均实付金额（客单价）最高的城市是哪个？（数据是系统导出，同一 order_id 可能有重复行，统计前请按 order_id 去重；pay_amount 的空单元格视为缺失，不要用其他列推算补全。）", "answer_type": "category", "expected": "成都", "tol": 0.0}
+{"id": "d016", "split": "holdout", "question": "订单数第二多的城市是哪个？（数据是系统导出，同一 order_id 可能有重复行，统计前请按 order_id 去重；pay_amount 的空单元格视为缺失，不要用其他列推算补全。）", "answer_type": "category", "expected": "北京", "tol": 0.0}
+{"id": "d017", "split": "holdout", "question": "中式快餐品类中，订单数最多的城市是哪个？（数据是系统导出，同一 order_id 可能有重复行，统计前请按 order_id 去重；pay_amount 的空单元格视为缺失，不要用其他列推算补全。）", "answer_type": "category", "expected": "上海", "tol": 0.0}

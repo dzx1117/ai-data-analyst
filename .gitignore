@@ -17,8 +17,8 @@ htmlcov/
 # ---- 运行产物 ----
 runs/
 
-# 评测报告：Markdown 结论入库，逐题的 JSON 明细走 CI/本地生成
-eval/results/*.json
+# 评测的逐题明细与单次报告不入库，汇总结论在 docs/results.md
+eval/results/*
 !eval/results/.gitkeep
 
 # ---- 编辑器 / 系统 ----
