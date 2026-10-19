@@ -24,7 +24,6 @@ for path in (str(ROOT), str(HERE)):
     if path not in sys.path:
         sys.path.insert(0, path)
 
-import make_dataset                                   # noqa: E402
 from baselines import run_direct, run_single_shot     # noqa: E402
 from scoring import check                             # noqa: E402
 

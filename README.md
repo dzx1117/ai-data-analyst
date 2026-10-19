@@ -11,6 +11,10 @@
 
 <!-- RESULTS -->
 
+_还没有评测数据。运行 `python eval/run_eval.py` 后执行 `python eval/update_readme.py` 生成。_
+
+<!-- /RESULTS -->
+
 详细报告见 [`docs/results.md`](docs/results.md)，可随时用 `python eval/run_eval.py` 复现。
 
 ---
@@ -198,7 +202,7 @@ eval/
   run_eval.py         评测与报告
   scoring.py          答案归一化与比对
   baselines.py        两条对照基线
-tests/              60 个测试，含端到端（不打真实接口）
+tests/              64 个测试，含端到端（不打真实接口）
 docs/               架构与评测说明
 ```
 

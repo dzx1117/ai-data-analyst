@@ -17,6 +17,14 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env")
 
 
+_PLACEHOLDER_KEYS = {
+    "sk-your-key-here",
+    "your-key-here",
+    "your-api-key",
+    "changeme",
+}
+
+
 def _str(name: str, default: str) -> str:
     value = os.getenv(name)
     if value is None:
@@ -52,13 +60,20 @@ class Settings:
 
     @property
     def has_api_key(self) -> bool:
-        """只回答"配没配"，不暴露具体值。"""
-        return bool(self.api_key)
+        """只回答"配没配"，不暴露具体值。
+
+        刚从 .env.example 复制过来、还没填的占位符也算"没配"，
+        否则程序会带着 ``sk-your-key-here`` 去请求接口，报一个看不懂的 401。
+        """
+        key = self.api_key.strip()
+        if not key or len(key) < 20:
+            return False
+        return key.lower() not in _PLACEHOLDER_KEYS
 
     @property
     def masked_key(self) -> str:
         """给日志用的占位符，永远不含真实密钥内容。"""
-        return "***configured***" if self.api_key else "***missing***"
+        return "***configured***" if self.has_api_key else "***missing***"
 
 
 def load_settings() -> Settings:
