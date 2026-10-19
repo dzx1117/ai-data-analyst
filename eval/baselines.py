@@ -1,0 +1,94 @@
+"""两条对照基线。
+
+没有基线的准确率没有意义 —— 你无法判断高分是来自"代码执行"、
+"自纠错"，还是模型本来就把答案背下来了。
+
+* **direct**：只调一次模型，不给任何执行能力。测"凭记忆能蒙对多少"。
+* **single_shot**：一次写代码 + 一次执行 + 一次转述，**失败不重试**。
+  它和完整 Agent 的差值，就是"多步自纠错"带来的增益。
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from app import prompts                      # noqa: E402
+from app.parser import extract_code, extract_final  # noqa: E402
+from app.sandbox import LocalSandbox, new_run_dir   # noqa: E402
+
+DIRECT_SYSTEM = """你是一个数据分析助手。下面是要分析的数据表概况：
+
+{profile}
+
+请直接回答问题。只输出一行：FINAL_ANSWER: <答案>
+数字不要带单位，比例用百分数。"""
+
+TRANSCRIBE_PROMPT = (
+    "根据上面的执行结果，直接给出一行答案，不要再写代码：\n"
+    "FINAL_ANSWER: <答案>"
+)
+
+
+def _fallback_answer(reply: str) -> str | None:
+    final = extract_final(reply)
+    if final:
+        return final
+    text = reply.strip()
+    return text.splitlines()[0][:500] if text else None
+
+
+def run_direct(llm, profile: str, question: str) -> tuple[str | None, int]:
+    """一次调用，不给执行能力。"""
+    messages = [
+        {"role": "system", "content": DIRECT_SYSTEM.format(profile=profile)},
+        {"role": "user", "content": question},
+    ]
+    reply, usage = llm.chat(messages)
+    return _fallback_answer(reply), int(usage.get("total_tokens", 0))
+
+
+def run_single_shot(
+    llm,
+    profile: str,
+    question: str,
+    csv_path: str | Path,
+    timeout: float = 20.0,
+) -> tuple[str | None, int]:
+    """一次代码执行，不给第二步机会。"""
+    messages = [
+        {"role": "system", "content": prompts.SYSTEM_PROMPT.format(profile=profile)},
+        {"role": "user", "content": question},
+    ]
+    reply, usage1 = llm.chat(messages)
+    tokens = int(usage1.get("total_tokens", 0))
+
+    code = extract_code(reply)
+    if code is None:
+        return _fallback_answer(reply), tokens
+
+    run_dir = new_run_dir("baseline")
+    try:
+        with LocalSandbox(csv_path, run_dir, timeout=timeout) as box:
+            result = box.run(code)
+    except Exception:
+        return None, tokens
+
+    observation = prompts.observation(
+        ok=result.ok,
+        stdout=result.stdout,
+        result_repr=result.result_repr,
+        error=result.error,
+        error_type=result.error_type,
+        variables=result.variables,
+        charts=result.charts,
+        duration_ms=result.duration_ms,
+    )
+    messages.append({"role": "assistant", "content": reply})
+    messages.append({"role": "user", "content": observation + "\n\n" + TRANSCRIBE_PROMPT})
+
+    reply2, usage2 = llm.chat(messages)
+    tokens += int(usage2.get("total_tokens", 0))
+    return _fallback_answer(reply2), tokens

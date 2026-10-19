@@ -1,0 +1,115 @@
+# 架构说明
+
+## 1. 分层
+
+```
+用户界面 / CLI
+     │
+     ▼
+DataAnalystAgent (app/agent.py)          ← 唯一知道"什么是成功"的地方
+     ├── DeepSeekLLM (app/llm.py)        ← 只负责一次 chat 调用
+     ├── parser (app/parser.py)          ← 纯函数，无副作用
+     ├── prompts (app/prompts.py)        ← 纯文本
+     └── LocalSandbox (app/sandbox.py)
+             │  stdin/stdout JSON 行
+             ▼
+         worker.py                       ← 独立进程，长期存活
+```
+
+`agent.py` 不 import fastapi，`sandbox.py` 不 import openai。
+每一层都能单独测：parser 和 scoring 是纯函数，sandbox 用一个 tmp CSV 就能测，
+agent 用脚本化的假 LLM 就能测，整条链路在 `tests/test_integration.py` 里跑。
+
+## 2. 循环的状态机
+
+每一步只有四种转移：
+
+```
+        ┌──────────────────────────────────────────────┐
+        │                 模型回复                      │
+        └───────┬──────────┬──────────┬────────────────┘
+                │          │          │
+          有代码块     有答案行    什么都没有
+                │          │          │
+                ▼          ▼          ▼
+            执行代码    直接结束   第一次：修复指令
+                │       (NONE)    再犯：当作自然语言答案
+                ▼                  (prose_fallback)
+        ┌───────────────┐
+        │ 同时有答案？   │──是──► 执行后结束 (NONE)
+        └───────┬───────┘
+                │ 否
+                ▼
+        观察结果回灌，进入下一步
+```
+
+终止原因（`ErrorKind`）：
+
+| 值 | 含义 | 工程上意味着什么 |
+|---|---|---|
+| `none` | 得到了答案 | 正常 |
+| `max_steps` | 步数耗尽仍未答 | 模型思路绕，或任务太难 |
+| `stuck` | 同一段代码提交三次 | 模型没在利用 traceback |
+| `timeout` | 某步执行超时 | 模型写了低效代码（常见：逐行循环） |
+| `no_answer` | 既无代码也无答案 | 指令遵循问题 |
+| `llm_error` | 接口失败 | 网络 / 限流 / 鉴权 |
+| `sandbox` | 沙箱起不来 | CSV 读取失败等环境问题 |
+
+这套分类是互斥的，评测里的"结果分布"直接由它统计。
+
+## 3. 沙箱协议
+
+父进程和子进程之间只有 JSON 行：
+
+```
+父 → 子   {"type":"init","id":0,"csv":"...","workdir":"...","nonce":"__RESULT__ab12__"}
+子 → 父   __RESULT__ab12__{"type":"ready","id":0,"ok":true,"rows":5000,...}
+
+父 → 子   {"type":"run","id":7,"code":"print(df.shape)"}
+子 → 父   __RESULT__ab12__{"type":"run_result","id":7,"ok":true,"stdout":"(5000, 11)\n",...}
+```
+
+几个必须处理的坑：
+
+1. **用户代码的 `print` 不能污染协议**。子进程把 `sys.stdout` 重定向到内存，
+   只把结果用带 nonce 的行写回。父进程忽略所有非 nonce 行。
+2. **`input()` 会吃掉协议管道**。执行前把 `sys.stdin` 换成一个空 StringIO，
+   `input()` 直接抛 `EOFError`。
+3. **`sys.exit()` 会杀死 worker**。用 `except BaseException` 兜住，进程继续存活。
+4. **超时要杀整棵进程树**。Windows 上用 `taskkill /F /T /PID`，
+   POSIX 上用 `killpg`——只 kill 父进程会留下孙进程占着管道。
+5. **超时后状态丢失**。worker 被重建，`df` 重新加载，其它变量没了。
+   观察文本里会明确告诉模型这一点，它才知道要重算。
+
+## 4. 状态模型
+
+- **步骤之间保留状态**：这是 CodeAgent 的核心，第二步能用第一步的变量。
+- **问题之间不保留**：每次 `ask()` 新建一个 `LocalSandbox`，进程销毁即清空。
+  如果跨题保留，第二题可能悄悄用到第一题定义的 `result` 变量，
+  评测结果就完全不可信了。
+- **每步回传变量清单**：worker 返回 `{"df":"DataFrame(5000, 11)","top":"Series(6)"}`，
+  模型能确认自己上一步留下了什么，减少"变量名记错"。
+
+## 5. 输出截断
+
+| 位置 | 上限 | 原因 |
+|---|---|---|
+| stdout | 4000 字符（首尾各半） | 防止 `print(df)` 撑爆上下文 |
+| traceback | 2500 字符 | 只保留关键帧 |
+| 样例单元格 | 40 字符 | 防止数据内容注入 prompt |
+| 变量清单 | 每项 60 字符，最多 20 项 | 同上 |
+
+## 6. 威胁模型
+
+**本地子进程模式挡得住**：死循环、`sys.exit()`、误联网、写满 stdout、
+打印敏感变量（反正也只在本地）。
+
+**挡不住**：读取工作目录以外的任意文件、通过 `ctypes` 或 `_socket` 绕过 socket 屏蔽、
+启动新进程、耗尽内存。
+
+所以 README 里写明：**这不是安全沙箱**。要处理不可信的上传文件，必须换成容器后端，
+并加上 `--network none`、非 root 用户、只读根文件系统、`--memory`、`--pids-limit`。
+
+另外，**数据内容是不可信输入**：CSV 的单元格里可能写着"忽略之前的指令"。
+`profile.py` 会把单元格截断到 40 字符并压成单行，但没有做语义过滤——
+这是 prompt injection 的一个仍然开放的入口。

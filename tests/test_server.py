@@ -1,0 +1,73 @@
+from dataclasses import replace
+
+import pytest
+from fastapi.testclient import TestClient
+
+import server.main as main_module
+from app.config import load_settings
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(main_module, "_UPLOAD_DIR", tmp_path / "datasets")
+    monkeypatch.setattr(main_module, "_ASK_DIR", tmp_path / "asks")
+    return TestClient(main_module.app)
+
+
+def test_health_never_returns_the_key(client):
+    body = client.get("/api/health").json()
+    assert body["ok"] is True
+    assert "sk-" not in str(body)
+    assert isinstance(body["api_key_configured"], bool)
+
+
+def test_upload_rejects_non_csv(client):
+    resp = client.post("/api/upload", files={"file": ("notes.txt", b"a,b\n1,2\n")})
+    assert resp.status_code == 400
+
+
+def test_upload_rejects_empty_file(client):
+    resp = client.post("/api/upload", files={"file": ("empty.csv", b"   ")})
+    assert resp.status_code == 400
+
+
+def test_upload_accepts_csv(client):
+    csv_bytes = "city,pay_amount\n上海,10\n北京,20\n".encode("utf-8")
+    resp = client.post("/api/upload", files={"file": ("orders.csv", csv_bytes)})
+    assert resp.status_code == 200
+
+    body = resp.json()
+    assert body["rows"] == 2
+    assert body["columns"] == ["city", "pay_amount"]
+    assert len(body["dataset_id"]) == 32
+    assert "pay_amount" in body["profile"]
+
+
+def test_ask_without_api_key_returns_503(client, monkeypatch):
+    monkeypatch.setattr(
+        main_module, "settings", replace(load_settings(), api_key="")
+    )
+    csv_bytes = "a\n1\n".encode("utf-8")
+    dataset_id = client.post(
+        "/api/upload", files={"file": ("x.csv", csv_bytes)}
+    ).json()["dataset_id"]
+
+    resp = client.post("/api/ask", json={"dataset_id": dataset_id, "question": "多少行？"})
+    assert resp.status_code == 503
+    assert "DEEPSEEK_API_KEY" in resp.json()["detail"]
+
+
+def test_unknown_dataset_returns_404(client):
+    resp = client.post("/api/ask", json={"dataset_id": "0" * 32, "question": "多少行？"})
+    assert resp.status_code == 404
+
+
+def test_chart_path_traversal_is_rejected(client):
+    resp = client.get("/api/asks/" + "0" * 32 + "/charts/..%2F..%2Fsecret.png")
+    assert resp.status_code == 404
+
+
+def test_index_page_is_served(client):
+    resp = client.get("/")
+    assert resp.status_code == 200
+    assert "AI 数据分析 Agent" in resp.text

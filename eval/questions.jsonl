@@ -1,0 +1,63 @@
+{"id": "q001", "split": "dev", "question": "所有订单的实付金额（pay_amount）合计是多少？", "answer_type": "number", "expected": 177239.62, "tol": 177.23962}
+{"id": "q002", "split": "dev", "question": "一共有多少笔订单？", "answer_type": "number", "expected": 5000, "tol": 0.01}
+{"id": "q003", "split": "dev", "question": "全部订单的平均实付金额是多少？", "answer_type": "number", "expected": 35.45, "tol": 0.05}
+{"id": "q004", "split": "dev", "question": "所有订单的平均优惠金额是多少？", "answer_type": "number", "expected": 4.45, "tol": 0.02}
+{"id": "q005", "split": "dev", "question": "单笔实付金额最高是多少？", "answer_type": "number", "expected": 253.43, "tol": 0.02}
+{"id": "q010", "split": "dev", "question": "按实付金额统计，总销售额最高的城市是哪个？", "answer_type": "category", "expected": "上海", "tol": 0.0}
+{"id": "q011", "split": "dev", "question": "按实付金额统计，销售额最高的品类是哪个？", "answer_type": "category", "expected": "火锅烧烤", "tol": 0.0}
+{"id": "q012", "split": "dev", "question": "销售额最高的 3 个品类是哪三个？", "answer_type": "list", "expected": ["火锅烧烤", "中式快餐", "西式简餐"], "tol": 0.0}
+{"id": "q013", "split": "dev", "question": "销售额最高的 3 个城市是哪三个？", "answer_type": "list", "expected": ["上海", "北京", "杭州"], "tol": 0.0}
+{"id": "q014", "split": "dev", "question": "订单数最多的 3 个商家是哪三个？", "answer_type": "list", "expected": ["M128", "M100", "M095"], "tol": 0.0}
+{"id": "q015", "split": "dev", "question": "订单数第二多的城市是哪个？", "answer_type": "category", "expected": "北京", "tol": 0.0}
+{"id": "q016", "split": "dev", "question": "单笔实付金额最高的那笔订单来自哪个城市？", "answer_type": "category", "expected": "北京", "tol": 0.0}
+{"id": "q020", "split": "dev", "question": "哪个城市的平均实付金额（客单价）最高？", "answer_type": "category", "expected": "成都", "tol": 0.0}
+{"id": "q021", "split": "dev", "question": "哪个城市的平均实付金额（客单价）最低？", "answer_type": "category", "expected": "武汉", "tol": 0.0}
+{"id": "q022", "split": "dev", "question": "平均优惠金额最高的品类是哪个？", "answer_type": "category", "expected": "火锅烧烤", "tol": 0.0}
+{"id": "q030", "split": "dev", "question": "订单数最多的月份是哪一个？（格式 YYYY-MM）", "answer_type": "month", "expected": "2025-09", "tol": 0.0}
+{"id": "q031", "split": "holdout", "question": "实付总额最高的那一天是哪一天？（格式 YYYY-MM-DD）", "answer_type": "date", "expected": "2025-06-08", "tol": 0.0}
+{"id": "q032", "split": "dev", "question": "周末订单与工作日订单的平均实付金额相差多少元？（取绝对值，保留两位小数）", "answer_type": "number", "expected": 0.35, "tol": 0.05}
+{"id": "q040", "split": "dev", "question": "退款订单占全部订单的比例是多少？（百分数，保留两位小数）", "answer_type": "ratio", "expected": 1.6, "tol": 0.15}
+{"id": "q041", "split": "dev", "question": "一共有多少笔退款订单？", "answer_type": "number", "expected": 80, "tol": 0.01}
+{"id": "q042", "split": "dev", "question": "新用户订单占全部订单的比例是多少？（百分数，保留两位小数）", "answer_type": "ratio", "expected": 57.76, "tol": 0.15}
+{"id": "q043", "split": "dev", "question": "新用户与老用户的平均实付金额相差多少元？（取绝对值，保留两位小数）", "answer_type": "number", "expected": 0.18, "tol": 0.05}
+{"id": "q044", "split": "dev", "question": "实付金额超过 100 元的订单有多少笔？", "answer_type": "number", "expected": 159, "tol": 0.01}
+{"id": "q045", "split": "holdout", "question": "优惠金额合计占原价金额合计的比例是多少？（百分数，保留两位小数）", "answer_type": "ratio", "expected": 11.15, "tol": 0.15}
+{"id": "q050", "split": "holdout", "question": "哪个城市的复购率最高？复购用户指在该城市下单 2 次及以上的用户。", "answer_type": "category", "expected": "武汉", "tol": 0.0}
+{"id": "q101", "split": "dev", "question": "上海一共有多少笔订单？", "answer_type": "number", "expected": 1230, "tol": 0.01}
+{"id": "q102", "split": "dev", "question": "北京一共有多少笔订单？", "answer_type": "number", "expected": 959, "tol": 0.01}
+{"id": "q103", "split": "dev", "question": "杭州一共有多少笔订单？", "answer_type": "number", "expected": 918, "tol": 0.01}
+{"id": "q104", "split": "dev", "question": "南京一共有多少笔订单？", "answer_type": "number", "expected": 357, "tol": 0.01}
+{"id": "q105", "split": "holdout", "question": "合肥一共有多少笔订单？", "answer_type": "number", "expected": 367, "tol": 0.01}
+{"id": "q106", "split": "holdout", "question": "成都一共有多少笔订单？", "answer_type": "number", "expected": 282, "tol": 0.01}
+{"id": "q201", "split": "dev", "question": "上海的实付金额合计是多少？", "answer_type": "number", "expected": 42961.53, "tol": 42.961529999999996}
+{"id": "q202", "split": "dev", "question": "北京的实付金额合计是多少？", "answer_type": "number", "expected": 34291.6, "tol": 34.2916}
+{"id": "q203", "split": "dev", "question": "杭州的实付金额合计是多少？", "answer_type": "number", "expected": 33188.91, "tol": 33.18891000000001}
+{"id": "q204", "split": "holdout", "question": "武汉的实付金额合计是多少？", "answer_type": "number", "expected": 10554.04, "tol": 10.554039999999999}
+{"id": "q205", "split": "holdout", "question": "苏州的实付金额合计是多少？", "answer_type": "number", "expected": 20368.56, "tol": 20.368560000000002}
+{"id": "q301", "split": "dev", "question": "北京有多少笔退款订单？", "answer_type": "number", "expected": 13, "tol": 0.01}
+{"id": "q302", "split": "dev", "question": "上海有多少笔退款订单？", "answer_type": "number", "expected": 23, "tol": 0.01}
+{"id": "q303", "split": "dev", "question": "杭州有多少笔退款订单？", "answer_type": "number", "expected": 15, "tol": 0.01}
+{"id": "q304", "split": "holdout", "question": "南京有多少笔退款订单？", "answer_type": "number", "expected": 6, "tol": 0.01}
+{"id": "q401", "split": "dev", "question": "2025 年 1 月的实付金额合计是多少？", "answer_type": "number", "expected": 14822.23, "tol": 14.82223}
+{"id": "q402", "split": "dev", "question": "2025 年 2 月的实付金额合计是多少？", "answer_type": "number", "expected": 14008.25, "tol": 14.00825}
+{"id": "q403", "split": "dev", "question": "2025 年 3 月的实付金额合计是多少？", "answer_type": "number", "expected": 15703.19, "tol": 15.703190000000001}
+{"id": "q404", "split": "dev", "question": "2025 年 4 月的实付金额合计是多少？", "answer_type": "number", "expected": 13726.38, "tol": 13.726379999999999}
+{"id": "q405", "split": "holdout", "question": "2025 年 5 月的实付金额合计是多少？", "answer_type": "number", "expected": 14380.82, "tol": 14.38082}
+{"id": "q406", "split": "holdout", "question": "2025 年 6 月的实付金额合计是多少？", "answer_type": "number", "expected": 15738.98, "tol": 15.73898}
+{"id": "q501", "split": "dev", "question": "中式快餐的平均实付金额是多少？", "answer_type": "number", "expected": 28.48, "tol": 0.05}
+{"id": "q502", "split": "dev", "question": "奶茶饮品的平均实付金额是多少？", "answer_type": "number", "expected": 16.15, "tol": 0.05}
+{"id": "q503", "split": "dev", "question": "火锅烧烤的平均实付金额是多少？", "answer_type": "number", "expected": 80.12, "tol": 0.08012169844020799}
+{"id": "q504", "split": "holdout", "question": "甜点烘焙的平均实付金额是多少？", "answer_type": "number", "expected": 24.83, "tol": 0.05}
+{"id": "q505", "split": "holdout", "question": "水果生鲜的平均实付金额是多少？", "answer_type": "number", "expected": 48.89, "tol": 0.05}
+{"id": "q601", "split": "dev", "question": "中式快餐的实付金额合计是多少？", "answer_type": "number", "expected": 39331.71, "tol": 39.33171}
+{"id": "q602", "split": "dev", "question": "奶茶饮品的实付金额合计是多少？", "answer_type": "number", "expected": 19151.44, "tol": 19.151439999999997}
+{"id": "q603", "split": "dev", "question": "火锅烧烤的实付金额合计是多少？", "answer_type": "number", "expected": 46230.22, "tol": 46.23022}
+{"id": "q604", "split": "holdout", "question": "水果生鲜的实付金额合计是多少？", "answer_type": "number", "expected": 23171.6, "tol": 23.171599999999998}
+{"id": "q701", "split": "dev", "question": "中式快餐品类中，订单数最多的城市是哪个？", "answer_type": "category", "expected": "上海", "tol": 0.0}
+{"id": "q702", "split": "dev", "question": "奶茶饮品品类中，订单数最多的城市是哪个？", "answer_type": "category", "expected": "上海", "tol": 0.0}
+{"id": "q703", "split": "dev", "question": "火锅烧烤品类中，订单数最多的城市是哪个？", "answer_type": "category", "expected": "北京", "tol": 0.0}
+{"id": "q704", "split": "holdout", "question": "甜点烘焙品类中，订单数最多的城市是哪个？", "answer_type": "category", "expected": "上海", "tol": 0.0}
+{"id": "q705", "split": "holdout", "question": "水果生鲜品类中，订单数最多的城市是哪个？", "answer_type": "category", "expected": "上海", "tol": 0.0}
+{"id": "q801", "split": "dev", "question": "上海的销售额最高的品类是哪个？", "answer_type": "category", "expected": "中式快餐", "tol": 0.0}
+{"id": "q802", "split": "dev", "question": "北京的销售额最高的品类是哪个？", "answer_type": "category", "expected": "火锅烧烤", "tol": 0.0}
+{"id": "q803", "split": "holdout", "question": "杭州的销售额最高的品类是哪个？", "answer_type": "category", "expected": "火锅烧烤", "tol": 0.0}

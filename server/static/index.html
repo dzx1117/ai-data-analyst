@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 数据分析 Agent</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --card:#fff; --ink:#1f2328; --muted:#6b7280;
+    --line:#e5e7eb; --accent:#1d4ed8; --accent-soft:#e8efff;
+    --ok:#0f7b4f; --ok-soft:#e7f6ee; --err:#b42318; --err-soft:#fdeceb;
+    --code-bg:#0f172a; --code-ink:#e2e8f0;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font:15px/1.65 "Microsoft YaHei","PingFang SC",system-ui,-apple-system,sans-serif;
+  }
+  .wrap{max-width:880px; margin:0 auto; padding:36px 20px 80px}
+  header{display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; margin-bottom:6px}
+  h1{font-size:24px; margin:0; letter-spacing:.5px}
+  .sub{color:var(--muted); font-size:13px}
+  .badge{
+    display:inline-block; padding:2px 9px; border-radius:999px; font-size:12px;
+    background:var(--accent-soft); color:var(--accent); font-family:ui-monospace,Consolas,monospace;
+  }
+  .card{
+    background:var(--card); border:1px solid var(--line); border-radius:12px;
+    padding:20px; margin-top:18px;
+  }
+  .drop{
+    border:2px dashed var(--line); border-radius:12px; padding:34px 20px; text-align:center;
+    color:var(--muted); cursor:pointer; transition:.15s; background:#fbfcfd;
+  }
+  .drop:hover,.drop.over{border-color:var(--accent); background:var(--accent-soft); color:var(--accent)}
+  .drop strong{color:var(--ink)}
+  .drop.over strong{color:var(--accent)}
+  .meta{display:flex; gap:18px; flex-wrap:wrap; font-size:13px; color:var(--muted); margin-top:14px}
+  .meta b{color:var(--ink); font-weight:600}
+  .row{display:flex; gap:10px; margin-top:16px}
+  input[type=text]{
+    flex:1; padding:11px 14px; border:1px solid var(--line); border-radius:9px;
+    font-size:15px; font-family:inherit; outline:none; background:#fff;
+  }
+  input[type=text]:focus{border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft)}
+  button{
+    padding:11px 22px; border:0; border-radius:9px; background:var(--accent); color:#fff;
+    font-size:15px; font-family:inherit; cursor:pointer; white-space:nowrap;
+  }
+  button:disabled{opacity:.45; cursor:not-allowed}
+  .hint{font-size:13px; color:var(--muted); margin-top:10px}
+  .examples{display:flex; gap:8px; flex-wrap:wrap; margin-top:12px}
+  .chip{
+    font-size:13px; padding:4px 11px; border-radius:999px; border:1px solid var(--line);
+    background:#fff; color:var(--muted); cursor:pointer;
+  }
+  .chip:hover{border-color:var(--accent); color:var(--accent)}
+  .answer{
+    font-size:22px; font-weight:600; line-height:1.45; word-break:break-word;
+    padding:16px 18px; border-radius:10px; background:var(--ok-soft); color:var(--ok);
+    border:1px solid #c7e9d6;
+  }
+  .answer.fail{background:var(--err-soft); color:var(--err); border-color:#f5c9c5}
+  .steps{margin-top:22px}
+  .steps h3{font-size:15px; margin:0 0 10px; color:var(--muted); font-weight:600}
+  details{
+    border:1px solid var(--line); border-radius:10px; margin-bottom:10px; background:#fff;
+    overflow:hidden;
+  }
+  summary{
+    padding:11px 15px; cursor:pointer; font-size:14px; list-style:none;
+    display:flex; align-items:center; gap:10px; user-select:none;
+  }
+  summary::-webkit-details-marker{display:none}
+  summary:hover{background:#fafbfc}
+  .dot{width:8px; height:8px; border-radius:50%; flex:none}
+  .dot.ok{background:var(--ok)} .dot.err{background:var(--err)} .dot.none{background:#c9ced6}
+  .step-title{flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .step-time{font-size:12px; color:var(--muted); font-family:ui-monospace,Consolas,monospace}
+  .body{padding:0 15px 15px}
+  .label{
+    font-size:12px; color:var(--muted); margin:12px 0 6px; letter-spacing:.4px;
+  }
+  pre{
+    margin:0; padding:13px 15px; border-radius:8px; overflow:auto;
+    background:var(--code-bg); color:var(--code-ink);
+    font:13px/1.6 ui-monospace,Consolas,"Cascadia Mono",monospace;
+    white-space:pre-wrap; word-break:break-word;
+  }
+  pre.out{background:#f8fafc; color:#1f2328; border:1px solid var(--line)}
+  pre.err{background:var(--err-soft); color:var(--err); border:1px solid #f5c9c5}
+  .chart{margin-top:16px}
+  .chart img{max-width:100%; border:1px solid var(--line); border-radius:10px; background:#fff}
+  .spinner{
+    display:inline-block; width:14px; height:14px; border:2px solid rgba(255,255,255,.4);
+    border-top-color:#fff; border-radius:50%; animation:spin .7s linear infinite;
+    vertical-align:-2px; margin-right:7px;
+  }
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .error-box{
+    margin-top:16px; padding:13px 16px; border-radius:9px; background:var(--err-soft);
+    color:var(--err); font-size:14px; border:1px solid #f5c9c5;
+  }
+  #result{display:none}
+  .foot{margin-top:40px; font-size:12px; color:var(--muted); text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>AI 数据分析 Agent</h1>
+    <span class="badge" id="model-badge">…</span>
+  </header>
+  <div class="sub">上传一份 CSV，用中文提问。模型自己写 pandas 代码、执行、看结果，答不出来就改代码再来一次。</div>
+
+  <div class="card">
+    <div class="drop" id="drop">
+      <strong>点击选择 CSV 文件</strong>，或拖拽到这里
+      <div style="font-size:12px;margin-top:6px">最大 10 MB</div>
+    </div>
+    <input type="file" id="file" accept=".csv" hidden>
+    <div class="meta" id="dataset-meta"></div>
+    <div class="row">
+      <input type="text" id="question" placeholder="例如：哪个城市的总销售额最高？" disabled>
+      <button id="ask" disabled>提问</button>
+    </div>
+    <div class="examples" id="examples"></div>
+  </div>
+
+  <div id="result">
+    <div class="card">
+      <div class="label" style="margin-top:0">答案</div>
+      <div class="answer" id="answer"></div>
+      <div id="charts"></div>
+      <div class="steps" id="steps"></div>
+    </div>
+  </div>
+
+  <div class="foot">代码执行在一个隔离的子进程里，有超时和断网限制；但它不是安全边界，请只上传你愿意公开的数据。</div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let datasetId = null;
+
+const EXAMPLES = [
+  "哪个城市的总销售额最高？",
+  "销售额最高的 3 个品类是哪三个？",
+  "订单数最多的月份是哪一个？",
+  "按月份画一张销售额折线图",
+];
+
+fetch("/api/health")
+  .then(r => r.json())
+  .then(d => {
+    $("model-badge").textContent = d.model + (d.api_key_configured ? "" : "（未配置密钥）");
+  })
+  .catch(() => { $("model-badge").textContent = "服务不可用"; });
+
+function renderExamples() {
+  const box = $("examples");
+  box.innerHTML = "";
+  EXAMPLES.forEach(text => {
+    const chip = document.createElement("span");
+    chip.className = "chip";
+    chip.textContent = text;
+    chip.onclick = () => {
+      if ($("question").disabled) return;
+      $("question").value = text;
+      $("question").focus();
+    };
+    box.appendChild(chip);
+  });
+}
+renderExamples();
+
+// ---------- 上传 ----------
+$("drop").onclick = () => $("file").click();
+$("drop").ondragover = (e) => { e.preventDefault(); $("drop").classList.add("over"); };
+$("drop").ondragleave = () => $("drop").classList.remove("over");
+$("drop").ondrop = (e) => {
+  e.preventDefault();
+  $("drop").classList.remove("over");
+  if (e.dataTransfer.files.length) upload(e.dataTransfer.files[0]);
+};
+$("file").onchange = (e) => { if (e.target.files.length) upload(e.target.files[0]); };
+
+async function upload(file) {
+  const drop = $("drop");
+  drop.innerHTML = "<strong>正在解析…</strong>";
+  const form = new FormData();
+  form.append("file", file);
+  try {
+    const resp = await fetch("/api/upload", { method: "POST", body: form });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || "上传失败");
+    datasetId = data.dataset_id;
+    drop.innerHTML = "<strong>" + escapeHtml(data.filename) + "</strong>　已就绪";
+    $("dataset-meta").innerHTML =
+      "<span>行数 <b>" + data.rows + "</b></span>" +
+      "<span>列数 <b>" + data.columns.length + "</b></span>" +
+      "<span>字段 <b>" + escapeHtml(data.columns.slice(0, 8).join("、")) +
+      (data.columns.length > 8 ? " …" : "") + "</b></span>";
+    $("question").disabled = false;
+    $("ask").disabled = false;
+    $("question").focus();
+  } catch (err) {
+    drop.innerHTML = "<strong>点击选择 CSV 文件</strong>，或拖拽到这里";
+    alert(err.message);
+  }
+}
+
+// ---------- 提问 ----------
+$("question").onkeydown = (e) => { if (e.key === "Enter") ask(); };
+$("ask").onclick = ask;
+
+async function ask() {
+  const question = $("question").value.trim();
+  if (!question || !datasetId) return;
+  const btn = $("ask");
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>分析中';
+  $("result").style.display = "none";
+
+  try {
+    const resp = await fetch("/api/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dataset_id: datasetId, question }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || "执行失败");
+    render(data);
+  } catch (err) {
+    $("result").style.display = "block";
+    $("answer").className = "answer fail";
+    $("answer").textContent = err.message;
+    $("charts").innerHTML = "";
+    $("steps").innerHTML = "";
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "提问";
+  }
+}
+
+function render(data) {
+  $("result").style.display = "block";
+
+  const answer = $("answer");
+  if (data.answer) {
+    answer.className = "answer";
+    answer.textContent = data.answer;
+  } else {
+    answer.className = "answer fail";
+    answer.textContent = "没有得出结论（" + (data.stop_reason || "未知原因") + "）";
+  }
+
+  const charts = $("charts");
+  charts.innerHTML = "";
+  (data.chart_urls || []).forEach(url => {
+    const div = document.createElement("div");
+    div.className = "chart";
+    const img = document.createElement("img");
+    img.src = url;
+    img.alt = "分析图表";
+    div.appendChild(img);
+    charts.appendChild(div);
+  });
+
+  const steps = $("steps");
+  steps.innerHTML = "";
+  if (data.steps && data.steps.length) {
+    const title = document.createElement("h3");
+    title.textContent = "执行轨迹（" + data.steps.length + " 步）";
+    steps.appendChild(title);
+  }
+
+  (data.steps || []).forEach(step => {
+    const details = document.createElement("details");
+    const result = step.result;
+    const ok = result ? result.ok : false;
+    const status = result ? (ok ? "ok" : "err") : "none";
+
+    const summary = document.createElement("summary");
+    summary.innerHTML =
+      '<span class="dot ' + status + '"></span>' +
+      '<span class="step-title"></span>' +
+      '<span class="step-time">' + (step.llm_ms || 0) + " ms</span>";
+    summary.querySelector(".step-title").textContent =
+      "第 " + step.index + " 步" + (step.note ? "（" + step.note + "）" : "") +
+      (result ? " · 执行 " + result.duration_ms + " ms" : " · 未执行代码");
+    details.appendChild(summary);
+
+    const body = document.createElement("div");
+    body.className = "body";
+
+    if (step.thought) {
+      body.appendChild(label("模型说明"));
+      const p = document.createElement("div");
+      p.style.fontSize = "14px";
+      p.style.whiteSpace = "pre-wrap";
+      p.textContent = step.thought;
+      body.appendChild(p);
+    }
+
+    if (step.code) {
+      body.appendChild(label("代码"));
+      body.appendChild(pre(step.code, ""));
+    }
+
+    if (result && result.stdout) {
+      body.appendChild(label("输出"));
+      body.appendChild(pre(result.stdout, "out"));
+    }
+    if (result && result.result_repr) {
+      body.appendChild(label("返回值"));
+      body.appendChild(pre(result.result_repr, "out"));
+    }
+    if (result && result.error) {
+      body.appendChild(label("报错"));
+      body.appendChild(pre(result.error, "err"));
+    }
+
+    details.appendChild(body);
+    steps.appendChild(details);
+  });
+}
+
+function label(text) {
+  const el = document.createElement("div");
+  el.className = "label";
+  el.textContent = text;
+  return el;
+}
+
+function pre(text, cls) {
+  const el = document.createElement("pre");
+  if (cls) el.className = cls;
+  el.textContent = text;
+  return el;
+}
+
+function escapeHtml(text) {
+  const div = document.createElement("div");
+  div.textContent = text;
+  return div.innerHTML;
+}
+</script>
+</body>
+</html>

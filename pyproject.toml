@@ -1,0 +1,12 @@
+[project]
+name = "ai-data-analyst"
+version = "0.1.0"
+description = "用 Python 代码回答数据问题的 LLM Agent"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
