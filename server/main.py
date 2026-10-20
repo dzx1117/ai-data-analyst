@@ -1,4 +1,7 @@
-"""FastAPI 服务：上传 CSV → 提问 → 返回答案、图表和完整步骤轨迹。
+"""FastAPI 服务：上传表格文件 → 提问 → 返回答案、图表和完整步骤轨迹。
+
+支持 CSV / TSV / Excel / JSON / Parquet / Feather / HTML 表格，
+读取逻辑与 CLI 共用 :mod:`app.loaders`。
 
 启动::
 
@@ -28,7 +31,13 @@ from pydantic import BaseModel, Field                                 # noqa: E4
 from app.agent import DataAnalystAgent                                # noqa: E402
 from app.charts import resolve_chart                                  # noqa: E402
 from app.config import settings                                       # noqa: E402
-from app.profile import build_profile, read_csv_flexible              # noqa: E402
+from app.loaders import (                                             # noqa: E402
+    describe_formats,
+    format_name,
+    load_table,
+    TABULAR_SUFFIXES,
+)
+from app.profile import build_profile                                # noqa: E402
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024      # 10 MB
 MAX_QUESTION_CHARS = 500
@@ -58,12 +67,21 @@ def _prune(directory: Path, keep: int) -> None:
         shutil.rmtree(stale, ignore_errors=True)
 
 
+def _data_file(directory: Path) -> Path:
+    """上传时统一存成 ``data<扩展名>``，这里按文件名找回来。"""
+    for path in sorted(directory.iterdir()):
+        if path.is_file() and path.stem == "data":
+            return path
+    raise HTTPException(status_code=404, detail="找不到该数据集")
+
+
 def _dataset_dir(dataset_id: str) -> Path:
     if not _ID_RE.match(dataset_id):
         raise HTTPException(status_code=404, detail="找不到该数据集")
     directory = _UPLOAD_DIR / dataset_id
-    if not (directory / "data.csv").is_file():
+    if not directory.is_dir():
         raise HTTPException(status_code=404, detail="找不到该数据集")
+    _data_file(directory)  # 不存在会抛 404
     return directory
 
 
@@ -84,30 +102,37 @@ def health() -> dict:
 @app.post("/api/upload")
 async def upload(file: UploadFile = File(...)) -> dict:
     filename = Path(file.filename or "").name
-    if not filename.lower().endswith(".csv"):
-        raise HTTPException(status_code=400, detail="只支持 .csv 文件")
+    suffix = Path(filename).suffix.lower()
+    if suffix not in TABULAR_SUFFIXES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"不支持 {suffix or '无扩展名'} 文件；支持：{describe_formats()}",
+        )
 
     payload = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(payload) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="文件超过 10 MB")
-    if not payload.strip():
+    if not payload:
         raise HTTPException(status_code=400, detail="文件是空的")
 
     dataset_id = uuid.uuid4().hex
     directory = _UPLOAD_DIR / dataset_id
     directory.mkdir(parents=True, exist_ok=True)
-    target = directory / "data.csv"
+    target = directory / f"data{suffix}"
     target.write_bytes(payload)
 
     try:
-        frame = read_csv_flexible(target)
+        frame = load_table(target)
     except Exception as exc:
         shutil.rmtree(directory, ignore_errors=True)
-        raise HTTPException(status_code=400, detail=f"无法解析 CSV：{exc}") from exc
+        raise HTTPException(
+            status_code=400, detail=f"无法解析 {format_name(target)} 文件：{exc}"
+        ) from exc
 
     profile = build_profile(frame)
     meta = {
         "filename": filename,
+        "format": format_name(target),
         "rows": int(len(frame)),
         "columns": [str(c) for c in frame.columns],
         "profile": profile,
@@ -127,7 +152,7 @@ class AskRequest(BaseModel):
 
 @app.post("/api/ask")
 async def ask(request: AskRequest) -> dict:
-    csv_path = _dataset_dir(request.dataset_id) / "data.csv"
+    data_path = _data_file(_dataset_dir(request.dataset_id))
     if not settings.has_api_key:
         raise HTTPException(
             status_code=503,
@@ -141,7 +166,7 @@ async def ask(request: AskRequest) -> dict:
     agent = DataAnalystAgent()
     try:
         result = await run_in_threadpool(
-            agent.ask, request.question.strip(), csv_path, run_dir
+            agent.ask, request.question.strip(), data_path, run_dir
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Agent 执行失败：{exc}") from exc

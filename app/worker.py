@@ -3,7 +3,7 @@
 由 :mod:`app.sandbox` 启动，不是给人直接用的。
 
 协议（均为 JSON 行）：
-    父 → 子  {"type": "init", "id": 0, "csv": "...", "workdir": "...", "nonce": "..."}
+    父 → 子  {"type": "init", "id": 0, "path": "...", "workdir": "...", "nonce": "..."}
               {"type": "run",  "id": 7, "code": "..."}
               {"type": "exit"}
     子 → 父  <nonce>{"type": "ready", ...}
@@ -58,7 +58,7 @@ def _block_network() -> None:
     _network_blocked = True
 
 
-def _make_namespace(csv_path: str) -> dict:
+def _make_namespace(data_path: str) -> dict:
     import matplotlib
 
     matplotlib.use("Agg")
@@ -75,9 +75,9 @@ def _make_namespace(csv_path: str) -> dict:
     ]
     plt.rcParams["axes.unicode_minus"] = False
 
-    from profile import read_csv_flexible  # 与 app/profile.py 同一个实现
+    from loaders import load_table  # 与 app/loaders.py 同一个实现
 
-    df = read_csv_flexible(csv_path)
+    df = load_table(data_path)
 
     ns: dict = {
         "__name__": "__agent__",
@@ -245,7 +245,8 @@ def main() -> int:
             os.makedirs(workdir, exist_ok=True)
             os.chdir(workdir)
             try:
-                ns = _make_namespace(message["csv"])
+                # 旧客户端发 "csv"，新客户端发 "path"，两个都接受
+                ns = _make_namespace(message.get("path") or message["csv"])
             except BaseException as exc:
                 _emit(
                     proto_out,

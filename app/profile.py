@@ -1,6 +1,6 @@
 """生成数据表的"概况"，写进 system prompt。
 
-这里是确定性代码，不是模型调用：每次都从真实 CSV 算出来，
+这里是确定性代码，不是模型调用：每次都从真实文件算出来，
 所以模型不需要花步数去探索表结构。
 """
 
@@ -8,23 +8,20 @@ from __future__ import annotations
 
 import pandas as pd
 
+from .loaders import load_table
+
 MAX_SAMPLE_ROWS = 3
 MAX_VALUE_CHARS = 40
 MAX_UNIQUE_VALUES = 12
 
 
 def read_csv_flexible(path) -> pd.DataFrame:
-    """按 UTF-8 → UTF-8-BOM → GB18030 的顺序尝试读取。
+    """兼容旧名字：现在按扩展名选择读取器（见 :mod:`app.loaders`）。
 
-    Windows 上导出的 CSV 经常是 GBK 系编码，直接 utf-8 会炸。
+    名字保留是因为评测脚本和已有调用方都在用它；行为已经覆盖
+    CSV / TSV / Excel / JSON / Parquet / Feather / HTML 表格。
     """
-    last_error: Exception | None = None
-    for encoding in ("utf-8", "utf-8-sig", "gb18030"):
-        try:
-            return pd.read_csv(path, encoding=encoding)
-        except UnicodeDecodeError as exc:
-            last_error = exc
-    raise last_error  # type: ignore[misc]
+    return load_table(path)
 
 
 def _short(value: object) -> str:

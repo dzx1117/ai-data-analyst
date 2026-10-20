@@ -1,6 +1,6 @@
 # AI 数据分析 Agent
 
-上传一份 CSV，用中文提问。模型**不猜答案**——它自己写 pandas 代码，在隔离的子进程里执行，读结果，错了就看着 traceback 改代码再试一次，最后给出可校验的数值答案。
+上传一份表格文件（CSV / Excel / JSON / Parquet / Feather / HTML 表格），用中文提问。模型**不猜答案**——它自己写 pandas 代码，在隔离的子进程里执行，读结果，错了就看着 traceback 改代码再试一次，最后给出可校验的数值答案。
 
 > 这个项目的重点不是"接个大模型做个聊天框"，而是**让 agent 的正确率可以被量化**：
 > 80 道带标准答案的题目（63 道干净数据 + 17 道脏数据）、三种方案对照、可复现的报告。
@@ -54,7 +54,7 @@
 ## 它是怎么工作的
 
 ```
-                 用户提问 + CSV
+              用户提问 + 表格文件
                        │
                        ▼
         ┌──────────────────────────────┐
@@ -114,7 +114,7 @@ copy .env.example .env            # Windows
 # cp .env.example .env            # macOS / Linux
 # 然后把 DEEPSEEK_API_KEY 填进 .env
 
-# 3. 命令行试用
+# 3. 命令行试用（换成 .xlsx / .json / .parquet 也一样）
 python -m app.cli ask eval/datasets/orders.csv "哪个城市的总销售额最高？"
 
 # 4. 或者启动网页
@@ -123,6 +123,22 @@ python -m app.cli serve
 ```
 
 `.env` 已被 `.gitignore` 忽略；密钥不会进入仓库，也不会被传给沙箱子进程。
+
+### 支持的文件格式
+
+| 类型 | 扩展名 | 读取方式 |
+|---|---|---|
+| 分隔文本 | `.csv` `.tsv` `.txt` | 自动识别 `,` `\t` `;` `\|`，编码按 UTF-8 → UTF-8-BOM → GB18030 回退 |
+| Excel | `.xlsx` `.xlsm` `.xls` | 默认第一个工作表（`load_table(path, sheet=1)` 或工作表名可指定） |
+| JSON | `.json` `.jsonl` `.ndjson` | 对象数组；或 `data` / `records` / `rows` / `items` 里的数组；也兼容 JSON Lines |
+| 列式 | `.parquet` `.feather` | 直接读取，保留原始类型 |
+| HTML | `.html` `.htm` | 取页面里第一张 `<table>` |
+
+读取逻辑集中在 [`app/loaders.py`](app/loaders.py)：CLI、Web 上传和沙箱子进程共用同一份实现，
+所以不会出现"网页能传、命令行不能读"这种不一致。
+
+**边界**：这里支持的是**表格类文件**。PDF、Word、图片不是表格，需要先做文本/表格抽取
+（比如 `pdfplumber` + 版面识别），再交给这一层——那是另一条流水线，本项目没有做。
 
 ### 跑评测
 
@@ -229,7 +245,9 @@ socket 替换成抛异常（防误联网）。这能挡住"模型写出事故"�
 ## 已知限制
 
 - **不是安全沙箱**。见上。公开部署前必须换成容器后端。
-- **单表分析**。目前只加载一份 CSV；多表 join 需要扩展数据注册表。
+- **单表分析**。每次只加载一份表格文件（支持 CSV / Excel / JSON / Parquet / Feather / HTML 表格）；
+  多表 join 需要扩展数据注册表。
+- **不解析 PDF / Word / 图片**。它们不是表格文件，得先做文本或表格抽取。
 - **置信区间不窄**。干净数据 63 题约 ±2~4 个百分点（合并 3 次运行后），
   脏数据 17 题仍有 ±10 个百分点左右——不要把小数点后的差异当真。
 - **模型输出有随机性**。同一配置的两次运行可能差 4 道题（17 题里），
@@ -254,6 +272,7 @@ app/
   parser.py       从回复中抽代码块和 FINAL_ANSWER
   prompts.py      所有提示词
   llm.py          DeepSeek 客户端（OpenAI 兼容）
+  loaders.py      多格式读取：CSV / Excel / JSON / Parquet / Feather / HTML
   profile.py      数据表概况（确定性生成，不进模型）
   schema.py       AgentStep / AgentResult 数据结构
   charts.py       图表产物管理与路径校验
@@ -270,7 +289,7 @@ eval/
   scoring.py               答案归一化与比对
   baselines.py             两条对照基线
   update_readme.py         把报告写回 README 与 docs/results.md
-tests/              68 个测试，含端到端（不打真实接口）
+tests/              86 个测试，含端到端（不打真实接口）
 docs/               架构、评测设计、结果
 ```
 

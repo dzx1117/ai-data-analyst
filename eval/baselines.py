@@ -57,7 +57,7 @@ def run_single_shot(
     llm,
     profile: str,
     question: str,
-    csv_path: str | Path,
+    data_path: str | Path,
     timeout: float = 20.0,
 ) -> tuple[str | None, int, int]:
     """一次代码执行，不给第二步机会。
@@ -78,7 +78,7 @@ def run_single_shot(
 
     run_dir = new_run_dir("baseline")
     try:
-        with LocalSandbox(csv_path, run_dir, timeout=timeout) as box:
+        with LocalSandbox(data_path, run_dir, timeout=timeout) as box:
             result = box.run(code)
     except Exception:
         return None, tokens, 1

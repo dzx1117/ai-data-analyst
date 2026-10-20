@@ -40,10 +40,15 @@ class DataAnalystAgent:
     def ask(
         self,
         question: str,
-        csv_path: str | Path,
+        data_path: str | Path,
         run_dir: str | Path | None = None,
         max_steps: int | None = None,
     ) -> AgentResult:
+        """对一份表格文件提问。
+
+        ``data_path`` 可以是 CSV / TSV / Excel / JSON / Parquet / Feather /
+        HTML 表格，读取逻辑在 :mod:`app.loaders`。
+        """
         started = time.perf_counter()
         budget = int(max_steps or self.settings.max_steps)
         run_path = Path(run_dir) if run_dir is not None else new_run_dir("ask")
@@ -57,7 +62,7 @@ class DataAnalystAgent:
         }
 
         try:
-            profile = build_profile(read_csv_flexible(csv_path))
+            profile = build_profile(read_csv_flexible(data_path))
         except Exception as exc:
             result.error_kind = ErrorKind.SANDBOX
             result.stop_reason = f"读取数据失败: {exc}"
@@ -76,7 +81,7 @@ class DataAnalystAgent:
         error_kind = ErrorKind.MAX_STEPS
 
         try:
-            sandbox = LocalSandbox(csv_path, run_path, timeout=self.settings.exec_timeout)
+            sandbox = LocalSandbox(data_path, run_path, timeout=self.settings.exec_timeout)
         except Exception as exc:
             result.error_kind = ErrorKind.SANDBOX
             result.stop_reason = f"沙箱启动失败: {exc}"

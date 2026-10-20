@@ -63,10 +63,10 @@ def load_questions(path: Path) -> list[dict]:
         return [json.loads(line) for line in handle if line.strip()]
 
 
-def run_agent_question(agent: DataAnalystAgent, question: dict, csv_path: Path, max_steps: int) -> dict:
+def run_agent_question(agent: DataAnalystAgent, question: dict, data_path: Path, max_steps: int) -> dict:
     started = time.perf_counter()
     try:
-        result = agent.ask(question["question"], csv_path, max_steps=max_steps)
+        result = agent.ask(question["question"], data_path, max_steps=max_steps)
     except Exception:
         return {
             "id": question["id"],
@@ -104,14 +104,14 @@ def run_agent_question(agent: DataAnalystAgent, question: dict, csv_path: Path, 
     }
 
 
-def run_baseline_question(kind: str, llm, profile: str, question: dict, csv_path: Path) -> dict:
+def run_baseline_question(kind: str, llm, profile: str, question: dict, data_path: Path) -> dict:
     started = time.perf_counter()
     try:
         if kind == "direct":
             answer, tokens, exec_errors = run_direct(llm, profile, question["question"])
         else:
             answer, tokens, exec_errors = run_single_shot(
-                llm, profile, question["question"], csv_path
+                llm, profile, question["question"], data_path
             )
         error_kind = "none" if answer else "no_answer"
     except Exception as exc:

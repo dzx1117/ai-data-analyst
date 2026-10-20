@@ -1,6 +1,7 @@
 """命令行入口。
 
     python -m app.cli ask orders.csv "哪个城市销售额最高？"
+    python -m app.cli ask orders.xlsx "退款率是多少？"
     python -m app.cli serve --port 8000
 """
 
@@ -12,6 +13,7 @@ from pathlib import Path
 
 from .agent import DataAnalystAgent
 from .config import load_settings
+from .loaders import describe_formats, is_supported
 from .llm import DeepSeekLLM, describe
 
 
@@ -49,8 +51,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ai-data-analyst", description="数据分析 Agent")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    ask = sub.add_parser("ask", help="对一份 CSV 提问")
-    ask.add_argument("csv", type=Path)
+    ask = sub.add_parser("ask", help="对一份表格文件提问")
+    ask.add_argument("data", type=Path, help=f"数据文件（{describe_formats()}）")
     ask.add_argument("question")
     ask.add_argument("--max-steps", type=int, default=0)
 
@@ -69,15 +71,18 @@ def main(argv: list[str] | None = None) -> int:
         uvicorn.run("server.main:app", host=args.host, port=args.port, reload=False)
         return 0
 
-    if not args.csv.is_file():
-        print(f"找不到文件: {args.csv}")
+    if not args.data.is_file():
+        print(f"找不到文件: {args.data}")
+        return 1
+    if not is_supported(args.data):
+        print(f"不支持 {args.data.suffix or '无扩展名'} 文件；支持：{describe_formats()}")
         return 1
     if not settings.has_api_key:
         print("没有配置 DEEPSEEK_API_KEY。请把 .env.example 复制成 .env 并填写密钥。")
         return 1
 
     agent = DataAnalystAgent(DeepSeekLLM(settings), settings)
-    result = agent.ask(args.question, args.csv, max_steps=args.max_steps or None)
+    result = agent.ask(args.question, args.data, max_steps=args.max_steps or None)
     _print_result(result)
     return 0 if result.answer is not None else 2
 

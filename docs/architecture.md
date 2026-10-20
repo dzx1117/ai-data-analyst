@@ -10,6 +10,7 @@ DataAnalystAgent (app/agent.py)          ← 唯一知道"什么是成功"的地
      ├── DeepSeekLLM (app/llm.py)        ← 只负责一次 chat 调用
      ├── parser (app/parser.py)          ← 纯函数，无副作用
      ├── prompts (app/prompts.py)        ← 纯文本
+     ├── loaders (app/loaders.py)        ← 按扩展名读成 DataFrame
      └── LocalSandbox (app/sandbox.py)
              │  stdin/stdout JSON 行
              ▼
@@ -57,7 +58,7 @@ agent 用脚本化的假 LLM 就能测，整条链路在 `tests/test_integration
 | `timeout` | 某步执行超时 | 模型写了低效代码（常见：逐行循环） |
 | `no_answer` | 既无代码也无答案 | 指令遵循问题 |
 | `llm_error` | 接口失败 | 网络 / 限流 / 鉴权 |
-| `sandbox` | 沙箱起不来 | CSV 读取失败等环境问题 |
+| `sandbox` | 沙箱起不来 | 数据文件读取失败等环境问题 |
 
 这套分类是互斥的，评测里的"结果分布"直接由它统计。
 
@@ -66,7 +67,7 @@ agent 用脚本化的假 LLM 就能测，整条链路在 `tests/test_integration
 父进程和子进程之间只有 JSON 行：
 
 ```
-父 → 子   {"type":"init","id":0,"csv":"...","workdir":"...","nonce":"__RESULT__ab12__"}
+父 → 子   {"type":"init","id":0,"path":"...","workdir":"...","nonce":"__RESULT__ab12__"}
 子 → 父   __RESULT__ab12__{"type":"ready","id":0,"ok":true,"rows":5000,...}
 
 父 → 子   {"type":"run","id":7,"code":"print(df.shape)"}
@@ -114,6 +115,6 @@ agent 用脚本化的假 LLM 就能测，整条链路在 `tests/test_integration
 所以 README 里写明：**这不是安全沙箱**。要处理不可信的上传文件，必须换成容器后端，
 并加上 `--network none`、非 root 用户、只读根文件系统、`--memory`、`--pids-limit`。
 
-另外，**数据内容是不可信输入**：CSV 的单元格里可能写着"忽略之前的指令"。
+另外，**数据内容是不可信输入**：上传文件的单元格里可能写着"忽略之前的指令"。
 `profile.py` 会把单元格截断到 40 字符并压成单行，但没有做语义过滤——
 这是 prompt injection 的一个仍然开放的入口。

@@ -111,14 +111,15 @@
     <h1>AI 数据分析 Agent</h1>
     <span class="badge" id="model-badge">…</span>
   </header>
-  <div class="sub">上传一份 CSV，用中文提问。模型自己写 pandas 代码、执行、看结果，答不出来就改代码再来一次。</div>
+  <div class="sub">上传一份表格文件，用中文提问。模型自己写 pandas 代码、执行、看结果，答不出来就改代码再来一次。</div>
 
   <div class="card">
     <div class="drop" id="drop">
-      <strong>点击选择 CSV 文件</strong>，或拖拽到这里
-      <div style="font-size:12px;margin-top:6px">最大 10 MB</div>
+      <strong>点击选择数据文件</strong>，或拖拽到这里
+      <div style="font-size:12px;margin-top:6px">CSV / TSV / Excel / JSON / Parquet / Feather / HTML 表格，最大 10 MB</div>
     </div>
-    <input type="file" id="file" accept=".csv" hidden>
+    <input type="file" id="file"
+           accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xls,.json,.jsonl,.ndjson,.parquet,.feather,.html,.htm" hidden>
     <div class="meta" id="dataset-meta"></div>
     <div class="row">
       <input type="text" id="question" placeholder="例如：哪个城市的总销售额最高？" disabled>
@@ -198,6 +199,7 @@ async function upload(file) {
     drop.innerHTML = "<strong>" + escapeHtml(data.filename) + "</strong>　已就绪";
     $("dataset-meta").innerHTML =
       "<span>行数 <b>" + data.rows + "</b></span>" +
+      "<span>格式 <b>" + escapeHtml(data.format || "") + "</b></span>" +
       "<span>列数 <b>" + data.columns.length + "</b></span>" +
       "<span>字段 <b>" + escapeHtml(data.columns.slice(0, 8).join("、")) +
       (data.columns.length > 8 ? " …" : "") + "</b></span>";
@@ -205,7 +207,7 @@ async function upload(file) {
     $("ask").disabled = false;
     $("question").focus();
   } catch (err) {
-    drop.innerHTML = "<strong>点击选择 CSV 文件</strong>，或拖拽到这里";
+    drop.innerHTML = "<strong>点击选择数据文件</strong>，或拖拽到这里";
     alert(err.message);
   }
 }

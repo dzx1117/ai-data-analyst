@@ -93,11 +93,11 @@ class LocalSandbox:
 
     def __init__(
         self,
-        csv_path: str | os.PathLike,
+        data_path: str | os.PathLike,
         workdir: str | os.PathLike,
         timeout: float | None = None,
     ) -> None:
-        self.csv_path = os.path.abspath(str(csv_path))
+        self.data_path = os.path.abspath(str(data_path))
         self.workdir = os.path.abspath(str(workdir))
         self.timeout = float(timeout if timeout is not None else load_settings().exec_timeout)
         self.python = sys.executable
@@ -148,7 +148,7 @@ class LocalSandbox:
                 {
                     "type": "init",
                     "id": self._msg_id,
-                    "csv": self.csv_path,
+                    "path": self.data_path,
                     "workdir": self.workdir,
                     "nonce": self._nonce,
                 }
@@ -163,7 +163,7 @@ class LocalSandbox:
                 detail = payload.get("error", "")
             detail = detail or "\n".join(self._stderr_lines)
             self._kill()
-            raise RuntimeError(f"沙箱初始化失败（读取 {self.csv_path}）：\n{detail}")
+            raise RuntimeError(f"沙箱初始化失败（读取 {self.data_path}）：\n{detail}")
 
     def _pump_stdout(self, proc: subprocess.Popen, q: queue.Queue) -> None:
         try:
