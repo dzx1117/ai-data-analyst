@@ -150,6 +150,39 @@
   #send:disabled{opacity:.45; cursor:not-allowed}
   .hint{font-size:11.5px; color:var(--muted); margin-top:8px; text-align:center}
   .foot{font-size:11.5px; color:var(--muted); margin-top:6px; text-align:center}
+  .memory-note{font-size:12px; color:var(--muted); margin-top:-8px; padding-left:2px}
+  .memory-note b{color:var(--ok); font-weight:600}
+
+  .memory-mask{
+    position:fixed; inset:0; z-index:30; padding:20px;
+    background:rgba(15,23,42,.35);
+    display:flex; align-items:center; justify-content:center;
+  }
+  .memory-card{
+    width:min(560px,100%); max-height:76vh; display:flex; flex-direction:column;
+    background:#fff; border-radius:14px; box-shadow:0 20px 60px rgba(15,23,42,.2);
+  }
+  .memory-card header{padding:15px 18px; border-bottom:1px solid var(--line)}
+  .memory-card h3{margin:0; font-size:16px}
+  .memory-add{display:flex; gap:8px; padding:13px 18px; border-bottom:1px solid var(--line)}
+  .memory-add input{
+    flex:1; min-width:0; border:1px solid var(--line); border-radius:8px;
+    padding:8px 10px; font:13px/1.5 inherit; outline:none;
+  }
+  .memory-add input:focus{border-color:var(--accent)}
+  .memory-list{list-style:none; margin:0; padding:6px 18px 16px; overflow-y:auto}
+  .memory-list li{
+    display:flex; align-items:flex-start; gap:10px; padding:10px 0;
+    border-bottom:1px solid var(--line); font-size:13.5px;
+  }
+  .memory-list li:last-child{border-bottom:0}
+  .memory-list .text{flex:1; word-break:break-word}
+  .memory-list .del{
+    flex:none; border:0; background:none; color:var(--muted);
+    font-size:12px; padding:2px 4px; cursor:pointer;
+  }
+  .memory-list .del:hover{color:var(--err)}
+  .memory-empty{color:var(--muted); font-size:13px; padding:16px 0}
 </style>
 </head>
 <body>
@@ -158,6 +191,7 @@
     <h1>AI 数据分析 Agent</h1>
     <span class="badge" id="model-badge">…</span>
     <span class="spacer"></span>
+    <button class="ghost" id="memory-btn">长期记忆</button>
     <button class="ghost" id="new-chat">新对话</button>
   </header>
 
@@ -194,6 +228,21 @@
   </footer>
 </div>
 
+<div class="memory-mask" id="memory-mask" hidden>
+  <div class="memory-card" role="dialog" aria-modal="true" aria-labelledby="memory-title">
+    <header>
+      <h3 id="memory-title">长期记忆</h3>
+      <span class="spacer"></span>
+      <button class="ghost" id="memory-close">关闭</button>
+    </header>
+    <div class="memory-add">
+      <input id="memory-input" maxlength="200" placeholder="手动记一条，比如：我是安徽医科大学的学生">
+      <button class="ghost" id="memory-add">添加</button>
+    </div>
+    <ul class="memory-list" id="memory-list"></ul>
+  </div>
+</div>
+
 <script>
 const $ = (id) => document.getElementById(id);
 const messagesEl = $("messages");
@@ -217,6 +266,22 @@ function escapeHtml(text) {
   const div = document.createElement("div");
   div.textContent = text;
   return div.innerHTML;
+}
+
+// 模型把 REMEMBER 行放在回复末尾，流式过程中先隐藏，服务端会在 done 里给出干净文本
+function stripRemember(text) {
+  return text
+    .replace(/^[ \t]*REMEMBER[：:].*$/gmi, "")
+    .replace(/\n{3,}/g, "\n\n");
+}
+
+function addMemoryNote(bubble, facts) {
+  if (!facts || !facts.length) return;
+  const note = document.createElement("div");
+  note.className = "memory-note";
+  note.innerHTML = "<b>已记入长期记忆</b>：" + escapeHtml(facts.join("；"));
+  bubble.parentElement.insertAdjacentElement("afterend", note);
+  scrollDown();
 }
 
 function scrollDown() {
@@ -661,7 +726,7 @@ async function send() {
         },
         delta(data) {
           acc += data.text || "";
-          bubble.textContent = acc;
+          bubble.textContent = stripRemember(acc);
           scrollDown();
         },
         analysis(data) {
@@ -679,6 +744,7 @@ async function send() {
             bubble.innerHTML = mdToHtml(acc);
             scrollDown();
           }
+          if (data && data.remembered) addMemoryNote(bubble, data.remembered);
         },
       }
     );
@@ -740,6 +806,89 @@ $("new-chat").onclick = () => {
   messagesEl.appendChild(welcome);
   bindExamples();
 };
+
+// ---------------------------------------------------------------------------
+// 长期记忆
+// ---------------------------------------------------------------------------
+const memoryMask = $("memory-mask");
+
+$("memory-btn").onclick = () => {
+  memoryMask.hidden = false;
+  refreshMemory();
+};
+$("memory-close").onclick = () => { memoryMask.hidden = true; };
+memoryMask.onclick = (event) => {
+  if (event.target === memoryMask) memoryMask.hidden = true;
+};
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !memoryMask.hidden) memoryMask.hidden = true;
+});
+$("memory-add").onclick = addMemory;
+$("memory-input").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    addMemory();
+  }
+});
+
+async function refreshMemory() {
+  const list = $("memory-list");
+  list.innerHTML = '<li class="memory-empty">加载中…</li>';
+  try {
+    const resp = await fetch("/api/memory");
+    const data = await resp.json();
+    renderMemory(data.memories || []);
+  } catch (err) {
+    list.innerHTML =
+      '<li class="memory-empty">读取失败：' + escapeHtml(err.message) + "</li>";
+  }
+}
+
+function renderMemory(items) {
+  const list = $("memory-list");
+  if (!items.length) {
+    list.innerHTML =
+      '<li class="memory-empty">还没有记忆。说“记住……”或者在上面手动添加。</li>';
+    return;
+  }
+  list.innerHTML = "";
+  items.forEach((item) => {
+    const li = document.createElement("li");
+    const text = document.createElement("span");
+    text.className = "text";
+    text.textContent = item.text;
+    const del = document.createElement("button");
+    del.className = "del";
+    del.textContent = "删除";
+    del.onclick = () => removeMemory(item.id);
+    li.append(text, del);
+    list.appendChild(li);
+  });
+}
+
+async function addMemory() {
+  const input = $("memory-input");
+  const text = input.value.trim();
+  if (!text) return;
+  try {
+    const resp = await fetch("/api/memory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || "添加失败");
+    input.value = "";
+    refreshMemory();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function removeMemory(id) {
+  const resp = await fetch("/api/memory/" + id, { method: "DELETE" });
+  if (resp.ok) refreshMemory();
+}
 
 function bindExamples() {
   document.querySelectorAll("#welcome .chip").forEach((chip) => {

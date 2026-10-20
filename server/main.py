@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field                                 # noqa: E4
 from app.agent import DataAnalystAgent                                # noqa: E402
 from app.charts import resolve_chart                                  # noqa: E402
 from app.chat import (                                                # noqa: E402
+    CHAT_SYSTEM_PROMPT,
     ChatClient,
     ChatError,
     ConversationNotFound,
@@ -39,6 +40,12 @@ from app.chat import (                                                # noqa: E4
     collapse_repetition,
 )
 from app.config import settings                                       # noqa: E402
+from app.memory import (                                              # noqa: E402
+    MAX_MEMORY_CHARS,
+    MemoryStore,
+    explicit_memory,
+    extract_memories,
+)
 from app.loaders import (                                             # noqa: E402
     describe_formats,
     format_name,
@@ -59,6 +66,7 @@ KEEP_CONVERSATIONS = 50
 _UPLOAD_DIR = settings.runs_dir / "datasets"
 _ASK_DIR = settings.runs_dir / "asks"
 _CHAT_DIR = settings.runs_dir / "chat"
+_MEMORY_FILE = settings.runs_dir / "memory" / "memory.json"
 _STATIC = Path(__file__).resolve().parent / "static"
 _ID_RE = re.compile(r"^[0-9a-f]{32}$")
 
@@ -147,6 +155,16 @@ def _chat_payload(conversation_id: str, messages: list[dict]) -> list[dict]:
         ]
         payload.append(item)
     return payload
+
+
+def _memory_store() -> MemoryStore:
+    return MemoryStore(_MEMORY_FILE)
+
+
+def _system_prompt() -> str:
+    """把长期记忆拼进系统提示词；没有记忆时保持原样。"""
+    memories = _memory_store().render()
+    return f"{CHAT_SYSTEM_PROMPT}\n\n{memories}" if memories else CHAT_SYSTEM_PROMPT
 
 
 # ---------------------------------------------------------------------------
@@ -345,6 +363,16 @@ def chat(request: ChatRequest):
 
     route = "analysis" if use_analysis else "chat"
 
+    # 先取系统提示词快照：这一轮刚说"记住……"的内容不应该同时出现在
+    # "你之前记住的信息"里，否则模型会以为更早就记过。
+    system_prompt = None if use_analysis else _system_prompt()
+
+    # 用户明确说"记住……"时，不依赖模型也先落库。
+    # 带表格时这句话通常是在说明分析口径，不是长期偏好，所以只限普通对话。
+    explicit = None if use_analysis else explicit_memory(question)
+    if explicit:
+        _memory_store().add(explicit)
+
     def generate():
         yield _sse(
             "meta",
@@ -395,6 +423,7 @@ def chat(request: ChatRequest):
         try:
             messages = build_messages(
                 history + [user_message],
+                system=system_prompt,
                 image_dir=store.root / conversation_id / "images",
             )
             parts: list[str] = []
@@ -408,13 +437,29 @@ def chat(request: ChatRequest):
             yield _sse("error", {"detail": f"对话失败：{exc}"})
             return
 
-        answer_text = collapse_repetition("".join(parts)).strip()
+        raw = collapse_repetition("".join(parts)).strip()
+        answer_text, facts = extract_memories(raw)
+        if explicit:
+            # 用户已经明确说了要记什么，就不再收模型自己挑的版本，
+            # 否则同一条偏好会被存成两种说法。
+            facts = []
+
+        remembered = [explicit] if explicit else []
+        for fact in facts:
+            record = _memory_store().add(fact)
+            if record:
+                remembered.append(record["text"])
+        remembered = list(dict.fromkeys(remembered))
+
         if answer_text:
             store.append(
                 conversation_id,
                 {"role": "assistant", "text": answer_text, "kind": "chat"},
             )
-        yield _sse("done", {"text": answer_text})
+        done: dict = {"text": answer_text}
+        if remembered:
+            done["remembered"] = remembered
+        yield _sse("done", done)
         return
 
     _prune(_CHAT_DIR, KEEP_CONVERSATIONS)
@@ -450,6 +495,34 @@ def chat_image(conversation_id: str, name: str) -> FileResponse:
     except ConversationNotFound as exc:
         raise HTTPException(status_code=404, detail="找不到该图片") from exc
     return FileResponse(path, media_type=store.image_mime(name))
+
+
+class MemoryRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=MAX_MEMORY_CHARS)
+
+
+@app.get("/api/memory")
+def list_memory() -> dict:
+    """长期记忆列表。前端用它显示"记住了什么"，也方便用户删除。"""
+    return {"memories": _memory_store().load()}
+
+
+@app.post("/api/memory", status_code=201)
+def add_memory(request: MemoryRequest) -> dict:
+    record = _memory_store().add(request.text)
+    if record is None:
+        raise HTTPException(
+            status_code=400,
+            detail="没有写入：内容为空、过长、重复，或包含密码/密钥等敏感信息。",
+        )
+    return record
+
+
+@app.delete("/api/memory/{memory_id}")
+def delete_memory(memory_id: str) -> dict:
+    if not _memory_store().delete(memory_id):
+        raise HTTPException(status_code=404, detail="找不到该记忆")
+    return {"ok": True}
 
 
 @app.get("/api/asks/{ask_id}/charts/{name}")

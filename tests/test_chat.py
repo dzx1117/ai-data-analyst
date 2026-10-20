@@ -18,6 +18,12 @@ from app.chat import (
     collapse_repetition,
 )
 from app.config import load_settings
+from app.memory import (
+    MAX_MEMORY_CHARS,
+    MemoryStore,
+    explicit_memory,
+    extract_memories,
+)
 from app.schema import AgentResult
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
@@ -295,6 +301,51 @@ def test_store_rejects_unknown_conversation(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# 长期记忆
+# ---------------------------------------------------------------------------
+def test_extract_memories_removes_the_lines_from_the_reply():
+    text = "好的，我记下了。\n\nREMEMBER: 用户是信息管理专业的学生\nREMEMBER：在做医疗系统项目"
+    cleaned, facts = extract_memories(text)
+    assert cleaned == "好的，我记下了。"
+    assert facts == ["用户是信息管理专业的学生", "在做医疗系统项目"]
+
+
+def test_explicit_memory_only_matches_a_leading_instruction():
+    assert explicit_memory("记住：我只关心上海") == "我只关心上海"
+    assert explicit_memory("请记住，我在准备实习") == "我在准备实习"
+    assert explicit_memory("我记住了这个表格") is None
+    assert explicit_memory("记住") is None
+
+
+def test_memory_store_dedupes_and_deletes(tmp_path):
+    store = MemoryStore(tmp_path / "memory.json")
+    first = store.add("  用户是  信息管理专业的学生 ")
+    assert first["text"] == "用户是 信息管理专业的学生"
+    assert store.add("用户是 信息管理专业的学生") is None
+
+    assert [item["text"] for item in store.load()] == ["用户是 信息管理专业的学生"]
+    assert store.delete(first["id"]) is True
+    assert store.delete(first["id"]) is False
+    assert store.load() == []
+
+
+def test_memory_store_refuses_secrets_and_oversized_facts(tmp_path):
+    store = MemoryStore(tmp_path / "memory.json")
+    assert store.add("我的 API key 是 sk-123") is None
+    assert store.add("密码是 123456") is None
+    assert store.add("很" * (MAX_MEMORY_CHARS + 1)) is None
+
+
+def test_memory_render_is_injected_as_a_prompt_block(tmp_path):
+    store = MemoryStore(tmp_path / "memory.json")
+    assert store.render() == ""
+    store.add("用户在做 ai-data-analyst 项目")
+    block = store.render()
+    assert "## 关于用户的长期记忆" in block
+    assert "- 用户在做 ai-data-analyst 项目" in block
+
+
+# ---------------------------------------------------------------------------
 # 服务端
 # ---------------------------------------------------------------------------
 @pytest.fixture
@@ -302,6 +353,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(main_module, "_UPLOAD_DIR", tmp_path / "datasets")
     monkeypatch.setattr(main_module, "_ASK_DIR", tmp_path / "asks")
     monkeypatch.setattr(main_module, "_CHAT_DIR", tmp_path / "chat")
+    monkeypatch.setattr(main_module, "_MEMORY_FILE", tmp_path / "memory.json")
     return TestClient(main_module.app)
 
 
@@ -327,14 +379,14 @@ class FakeChatClient:
     """替换真实的 ChatClient，记录它收到的消息。"""
 
     seen: list[list[dict]] = []
+    parts: tuple[str, ...] = ("你", "好")
 
     def __init__(self, settings=None):
         pass
 
     def stream(self, messages):
         FakeChatClient.seen.append(messages)
-        yield "你"
-        yield "好"
+        yield from FakeChatClient.parts
 
 
 def test_chat_streams_and_persists(client, monkeypatch):
@@ -467,3 +519,79 @@ def test_analysis_includes_previous_conversation(client, monkeypatch):
     assert any(event == "analysis" for event, _ in parse_sse(body))
     assert "我只关心上海" in questions[-1]
     assert "销售额是多少" in questions[-1]
+
+
+# ---------------------------------------------------------------------------
+# 长期记忆：服务端
+# ---------------------------------------------------------------------------
+def test_remember_lines_are_stored_and_hidden_from_the_reply(client, monkeypatch):
+    FakeChatClient.seen = []
+    monkeypatch.setattr(
+        FakeChatClient,
+        "parts",
+        ("好的，记下了。\n", "REMEMBER: 用户是信息管理专业的学生\n"),
+    )
+    monkeypatch.setattr(main_module, "ChatClient", FakeChatClient)
+
+    with client.stream(
+        "POST", "/api/chat", json={"message": "我是信管的"}
+    ) as resp:
+        events = parse_sse("".join(resp.iter_text()))
+
+    done = next(data for event, data in events if event == "done")
+    assert done["text"] == "好的，记下了。"
+    assert done["remembered"] == ["用户是信息管理专业的学生"]
+
+    memories = client.get("/api/memory").json()["memories"]
+    assert [item["text"] for item in memories] == ["用户是信息管理专业的学生"]
+
+
+def test_explicit_remember_is_stored_even_if_the_model_does_not_cooperate(
+    client, monkeypatch
+):
+    FakeChatClient.seen = []
+    # 模型又用自己的话重复了一遍；这一轮应该只保留用户明确说的那一条
+    monkeypatch.setattr(
+        FakeChatClient,
+        "parts",
+        ("好的。\n", "REMEMBER: 用户是安徽医科大学的学生"),
+    )
+    monkeypatch.setattr(main_module, "ChatClient", FakeChatClient)
+
+    with client.stream(
+        "POST", "/api/chat", json={"message": "记住：我是安徽医科大学的学生"}
+    ) as resp:
+        events = parse_sse("".join(resp.iter_text()))
+
+    done = next(data for event, data in events if event == "done")
+    assert done["remembered"] == ["我是安徽医科大学的学生"]
+    memories = client.get("/api/memory").json()["memories"]
+    assert [item["text"] for item in memories] == ["我是安徽医科大学的学生"]
+
+    # 这一轮刚写入的记忆不能同时出现在"你之前记住的"里
+    system = FakeChatClient.seen[-1][0]["content"]
+    assert "我是安徽医科大学的学生" not in system
+
+
+def test_saved_memory_is_injected_into_the_system_prompt(client, monkeypatch):
+    client.post("/api/memory", json={"text": "用户偏好简洁的回答"})
+
+    FakeChatClient.seen = []
+    monkeypatch.setattr(FakeChatClient, "parts", ("好",))
+    monkeypatch.setattr(main_module, "ChatClient", FakeChatClient)
+
+    with client.stream("POST", "/api/chat", json={"message": "介绍一下你自己"}) as resp:
+        "".join(resp.iter_text())
+
+    system = FakeChatClient.seen[-1][0]
+    assert system["role"] == "system"
+    assert "用户偏好简洁的回答" in system["content"]
+
+
+def test_memory_can_be_added_and_deleted_through_the_api(client):
+    record = client.post("/api/memory", json={"text": "用户喜欢表格"}).json()
+    assert client.get("/api/memory").json()["memories"][0]["id"] == record["id"]
+
+    assert client.delete(f"/api/memory/{record['id']}").status_code == 200
+    assert client.get("/api/memory").json()["memories"] == []
+    assert client.delete(f"/api/memory/{record['id']}").status_code == 404
