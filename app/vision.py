@@ -45,9 +45,27 @@ _ANSWER_RE = re.compile(r"<answer>(.*?)</answer>", re.DOTALL | re.IGNORECASE)
 _SPECIAL_TOKEN_RE = re.compile(r"<\|[^|>]*\|>")
 
 # 免费模型被限流时换下一个，不要直接失败
-_RETRYABLE = ("429", "500", "502", "503", "访问量过大", "overloaded")
+RETRYABLE = ("429", "500", "502", "503", "访问量过大", "overloaded")
 
 NOT_A_TABLE = "NOT_A_TABLE"
+
+
+def image_data_uri(path: str | Path) -> str:
+    """把本地图片编码成 data URI；格式或大小不合适时抛 VisionError。"""
+    path = Path(path)
+    mime = _MIME.get(path.suffix.lower())
+    if mime is None:
+        raise VisionError(f"不支持的图片格式：{path.suffix or '无扩展名'}")
+
+    size = path.stat().st_size
+    if size > MAX_IMAGE_BYTES:
+        raise VisionError(
+            f"图片有 {size / 1024 / 1024:.1f} MB，超过视觉接口的 "
+            f"{MAX_IMAGE_BYTES // 1024 // 1024} MB 上限，请压缩后再传。"
+        )
+
+    encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+    return f"data:{mime};base64,{encoded}"
 
 
 class VisionError(RuntimeError):
@@ -80,26 +98,14 @@ class VisionClient:
 
     def ask(self, prompt: str, image_path: str | Path) -> tuple[str, dict]:
         """发一张图 + 一段提示，返回 (文本, token 用量)。"""
-        path = Path(image_path)
-        mime = _MIME.get(path.suffix.lower())
-        if mime is None:
-            raise VisionError(f"不支持的图片格式：{path.suffix or '无扩展名'}")
-
-        size = path.stat().st_size
-        if size > MAX_IMAGE_BYTES:
-            raise VisionError(
-                f"图片有 {size / 1024 / 1024:.1f} MB，超过视觉接口的 "
-                f"{MAX_IMAGE_BYTES // 1024 // 1024} MB 上限，请压缩后再传。"
-            )
-
-        encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+        image_url = image_data_uri(image_path)
         messages = [
             {
                 "role": "user",
                 "content": [
                     {
                         "type": "image_url",
-                        "image_url": {"url": f"data:{mime};base64,{encoded}"},
+                        "image_url": {"url": image_url},
                     },
                     {"type": "text", "text": prompt},
                 ],
@@ -120,7 +126,7 @@ class VisionClient:
             except Exception as exc:  # 不把密钥或完整请求带进错误信息
                 last_error = exc
                 # 鉴权/参数错误换模型也没用，直接抛
-                if not any(token in str(exc) for token in _RETRYABLE):
+                if not any(token in str(exc) for token in RETRYABLE):
                     break
 
         if response is None:

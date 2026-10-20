@@ -25,11 +25,19 @@ if str(ROOT) not in sys.path:
 
 from fastapi import FastAPI, File, HTTPException, UploadFile          # noqa: E402
 from fastapi.concurrency import run_in_threadpool                     # noqa: E402
-from fastapi.responses import FileResponse                            # noqa: E402
+from fastapi.responses import FileResponse, StreamingResponse         # noqa: E402
 from pydantic import BaseModel, Field                                 # noqa: E402
 
 from app.agent import DataAnalystAgent                                # noqa: E402
 from app.charts import resolve_chart                                  # noqa: E402
+from app.chat import (                                                # noqa: E402
+    ChatClient,
+    ChatError,
+    ConversationNotFound,
+    ConversationStore,
+    build_messages,
+    collapse_repetition,
+)
 from app.config import settings                                       # noqa: E402
 from app.loaders import (                                             # noqa: E402
     describe_formats,
@@ -44,10 +52,13 @@ from app.vision import MAX_IMAGE_BYTES                               # noqa: E40
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024      # 10 MB
 MAX_QUESTION_CHARS = 500
+MAX_CHAT_CHARS = 4000
 KEEP_DATASETS = 20
+KEEP_CONVERSATIONS = 50
 
 _UPLOAD_DIR = settings.runs_dir / "datasets"
 _ASK_DIR = settings.runs_dir / "asks"
+_CHAT_DIR = settings.runs_dir / "chat"
 _STATIC = Path(__file__).resolve().parent / "static"
 _ID_RE = re.compile(r"^[0-9a-f]{32}$")
 
@@ -95,6 +106,49 @@ def _read_meta(directory: Path) -> dict:
         return {}
 
 
+def _sse(event: str, data: dict) -> str:
+    """Server-Sent Events 的一帧。"""
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _contextual_question(question: str, history: list[dict]) -> str:
+    """把前几轮对话拼进问题，让"那北京呢"这类追问能接上。
+
+    数据分析 Agent 本身是无状态的（每个问题一个新沙箱），
+    所以上下文只能以文字形式补进这一条用户消息。
+    """
+    turns = [
+        message
+        for message in history
+        if message.get("text") and message.get("role") in {"user", "assistant"}
+    ][-6:]
+    if not turns:
+        return question
+
+    lines = []
+    for message in turns:
+        who = "用户" if message["role"] == "user" else "助手"
+        lines.append(f"{who}：{str(message['text'])[:300]}")
+    return (
+        "以下是本次对话的上下文（可能相关，也可能无关）：\n"
+        + "\n".join(lines)
+        + f"\n\n现在回答最后这个问题：{question}"
+    )
+
+
+def _chat_payload(conversation_id: str, messages: list[dict]) -> list[dict]:
+    """补上图片的访问地址，前端不用自己拼。"""
+    payload = []
+    for message in messages:
+        item = dict(message)
+        item["image_urls"] = [
+            f"/api/chat/{conversation_id}/images/{name}"
+            for name in message.get("images", [])
+        ]
+        payload.append(item)
+    return payload
+
+
 # ---------------------------------------------------------------------------
 # 路由
 # ---------------------------------------------------------------------------
@@ -104,7 +158,9 @@ def health() -> dict:
     return {
         "ok": True,
         "model": settings.model,
+        "vision_model": settings.vision_model,
         "api_key_configured": settings.has_api_key,
+        "vision_configured": settings.has_vision_key,
         "max_steps": settings.max_steps,
     }
 
@@ -225,6 +281,175 @@ async def ask(request: AskRequest) -> dict:
     ]
     _prune(_ASK_DIR, KEEP_DATASETS * 5)
     return payload
+
+
+class ChatRequest(BaseModel):
+    conversation_id: str | None = None
+    message: str = Field(min_length=1, max_length=MAX_CHAT_CHARS)
+    dataset_id: str | None = None
+    analyze_image: bool = False      # 图片按表格处理：先转 CSV，再交给 pandas
+
+
+@app.post("/api/chat")
+def chat(request: ChatRequest):
+    """统一入口：有表格走 Agent，其他走对话模型，结果以 SSE 流式返回。"""
+    if not (settings.has_api_key or settings.has_vision_key):
+        raise HTTPException(
+            status_code=503,
+            detail="服务端没有配置模型密钥，无法对话。",
+        )
+
+    store = ConversationStore(_CHAT_DIR)
+    conversation_id = store.create(request.conversation_id)
+    history = store.load(conversation_id)
+
+    dataset_dir = None
+    data_path = None
+    meta: dict = {}
+    if request.dataset_id:
+        dataset_dir = _dataset_dir(request.dataset_id)
+        data_path = _data_file(dataset_dir)
+        meta = _read_meta(dataset_dir)
+    kind = meta.get("kind", "table")
+    use_analysis = dataset_dir is not None and (
+        kind == "table" or (kind == "image" and request.analyze_image)
+    )
+
+    if use_analysis and not settings.has_api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="数据分析需要 DEEPSEEK_API_KEY，服务端没有配置。",
+        )
+    if use_analysis and kind == "image" and not settings.has_vision_key:
+        raise HTTPException(
+            status_code=503,
+            detail="图片需要视觉模型：请在 .env 里配置 VISION_API_KEY。",
+        )
+
+    question = request.message.strip()
+    user_message: dict = {"role": "user", "text": question}
+    if dataset_dir is not None:
+        user_message["dataset"] = {
+            "filename": meta.get("filename", ""),
+            "kind": kind,
+        }
+        if kind == "image" and not use_analysis:
+            try:
+                name = store.add_image(
+                    conversation_id, data_path.read_bytes(), data_path.suffix
+                )
+            except (OSError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail=f"图片读取失败：{exc}") from exc
+            user_message["images"] = [name]
+    store.append(conversation_id, user_message)
+
+    route = "analysis" if use_analysis else "chat"
+
+    def generate():
+        yield _sse(
+            "meta",
+            {
+                "conversation_id": conversation_id,
+                "route": route,
+                "image_urls": _chat_payload(conversation_id, [user_message])[0][
+                    "image_urls"
+                ],
+            },
+        )
+
+        if use_analysis:
+            yield _sse("status", {"text": "正在分析数据…"})
+            ask_id = uuid.uuid4().hex
+            run_dir = _ASK_DIR / ask_id
+            run_dir.mkdir(parents=True, exist_ok=True)
+            agent = DataAnalystAgent()
+            try:
+                runner = agent.ask_image if kind == "image" else agent.ask
+                result = runner(
+                    _contextual_question(question, history), data_path, run_dir
+                )
+            except Exception as exc:  # 不把内部堆栈直接甩给前端
+                yield _sse("error", {"detail": f"Agent 执行失败：{exc}"})
+                return
+
+            payload = result.to_dict()
+            payload["ask_id"] = ask_id
+            payload["chart_urls"] = [
+                f"/api/asks/{ask_id}/charts/{name}"
+                for name in payload.get("charts", [])
+            ]
+            answer_text = payload.get("answer") or ""
+            store.append(
+                conversation_id,
+                {
+                    "role": "assistant",
+                    "text": answer_text,
+                    "kind": "analysis",
+                    "analysis": payload,
+                },
+            )
+            yield _sse("analysis", payload)
+            yield _sse("done", {"text": answer_text})
+            return
+
+        try:
+            messages = build_messages(
+                history + [user_message],
+                image_dir=store.root / conversation_id / "images",
+            )
+            parts: list[str] = []
+            for delta in ChatClient(settings).stream(messages):
+                parts.append(delta)
+                yield _sse("delta", {"text": delta})
+        except ChatError as exc:
+            yield _sse("error", {"detail": str(exc)})
+            return
+        except Exception as exc:
+            yield _sse("error", {"detail": f"对话失败：{exc}"})
+            return
+
+        answer_text = collapse_repetition("".join(parts)).strip()
+        if answer_text:
+            store.append(
+                conversation_id,
+                {"role": "assistant", "text": answer_text, "kind": "chat"},
+            )
+        yield _sse("done", {"text": answer_text})
+        return
+
+    _prune(_CHAT_DIR, KEEP_CONVERSATIONS)
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
+@app.get("/api/chat/{conversation_id}")
+def chat_history(conversation_id: str) -> dict:
+    store = ConversationStore(_CHAT_DIR)
+    try:
+        messages = store.load(conversation_id)
+    except ConversationNotFound as exc:
+        raise HTTPException(status_code=404, detail="找不到该会话") from exc
+    return {
+        "conversation_id": conversation_id,
+        "messages": _chat_payload(conversation_id, messages),
+    }
+
+
+@app.get("/api/chat/{conversation_id}/images/{name}")
+def chat_image(conversation_id: str, name: str) -> FileResponse:
+    store = ConversationStore(_CHAT_DIR)
+    try:
+        path = store.image_path(conversation_id, name)
+    except ConversationNotFound as exc:
+        raise HTTPException(status_code=404, detail="找不到该图片") from exc
+    return FileResponse(path, media_type=store.image_mime(name))
 
 
 @app.get("/api/asks/{ask_id}/charts/{name}")

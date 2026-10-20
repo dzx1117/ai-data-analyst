@@ -5,19 +5,30 @@
 ```
 用户界面 / CLI
      │
-     ▼
-DataAnalystAgent (app/agent.py)          ← 唯一知道"什么是成功"的地方
-     ├── DeepSeekLLM (app/llm.py)        ← 只负责一次 chat 调用
-     ├── parser (app/parser.py)          ← 纯函数，无副作用
-     ├── prompts (app/prompts.py)        ← 纯文本
-     ├── loaders (app/loaders.py)        ← 按扩展名读成 DataFrame
-     ├── vision (app/vision.py)          ← 图片 → CSV / 直接回答
-     └── LocalSandbox (app/sandbox.py)
-             │  stdin/stdout JSON 行
-             ▼
-         worker.py                       ← 独立进程，长期存活
+     ├── 表格附件 / 图片勾选"按表格计算"
+     │        │
+     │        ▼
+     │   DataAnalystAgent (app/agent.py)      ← 唯一知道"什么是成功"的地方
+     │        ├── DeepSeekLLM (app/llm.py)    ← 只负责一次 chat 调用
+     │        ├── parser (app/parser.py)      ← 纯函数，无副作用
+     │        ├── prompts (app/prompts.py)    ← 纯文本
+     │        ├── loaders (app/loaders.py)    ← 按扩展名读成 DataFrame
+     │        ├── vision (app/vision.py)      ← 图片 → CSV / 直接回答
+     │        └── LocalSandbox (app/sandbox.py)
+     │                │  stdin/stdout JSON 行
+     │                ▼
+     │            worker.py                   ← 独立进程，长期存活
+     │
+     └── 普通问答 / 图片对话
+              │
+              ▼
+         ChatClient (app/chat.py)             ← 多轮历史 + SSE 流式
+              ├── DeepSeek（纯文本）
+              └── 智谱视觉模型（消息里带图片时）
 ```
 
+路由在 `server/main.py` 的 `/api/chat` 里：看这一轮有没有表格附件、
+图片是否勾选了"按表格计算"，决定进 Agent 还是 ChatClient。
 `agent.py` 不 import fastapi，`sandbox.py` 不 import openai。
 每一层都能单独测：parser 和 scoring 是纯函数，sandbox 用一个 tmp CSV 就能测，
 agent 用脚本化的假 LLM 就能测，整条链路在 `tests/test_integration.py` 里跑。
@@ -139,3 +150,38 @@ agent 用脚本化的假 LLM 就能测，整条链路在 `tests/test_integration
 
 `glm-4v-flash` 只接受图片 URL，不支持 base64，所以默认用 `glm-4.6v-flash`；
 模型名可以通过 `VISION_MODEL` 换成账号里可用的其他视觉模型。
+
+## 8. 对话模式
+
+`app/chat.py` 负责普通问答和看图，和数据分析是两条独立的路。
+
+**模型选择**：`ChatClient.stream()` 检查消息里有没有 `image_url` 类型的 part。
+有图走智谱（DeepSeek 看不了图），没图走 DeepSeek。视觉接口 429 时，
+只要还没吐出第一个 token，就按 `VISION_FALLBACK_MODELS` 换下一个模型；
+已经吐了内容再换会导致重复输出，所以直接报错。
+
+**SSE 协议**：
+
+| 事件 | 内容 |
+|---|---|
+| `meta` | 会话 id、路由（`chat` / `analysis`）、图片地址 |
+| `status` | 分析分支的进度提示 |
+| `delta` | 流式文本增量 |
+| `analysis` | 分析分支的完整结果（答案、图表、步骤） |
+| `done` | 最终文本（清洗后，前端用它覆盖流式内容） |
+| `error` | 错误信息 |
+
+**会话存储**：`runs/chat/<id>/messages.json` 存 `{role, text, kind, images, analysis}`，
+图片单独放在 `images/`。发给模型时只取最近 16 条消息、最多 4 张图；
+图片在发送前才编码成 data URI，所以磁盘上不存 base64。
+
+**两个守卫**：
+
+1. `collapse_repetition()`：免费视觉模型偶尔把整段答案重复几遍，
+   检测到"整段自我重复"就只保留第一份。正常回答不会触发。
+2. `clean_reply()`（在 `vision.py`）：兜底去掉 `<think>` 和 `<|...|>` 标记。
+   思考模型的 `reasoning_content` 在流式读取时直接丢弃，不进入用户可见文本。
+
+**为什么图片默认走对话**：大多数截图的需求是"告诉我图里有什么"，
+不是"帮我算表"。所以图片默认走视觉对话；只有用户勾选"按表格计算"时，
+才调用 `ask_image()` 把图转成 CSV 交给 pandas。这样两条路都不会丢。
