@@ -1,6 +1,6 @@
 # AI 数据分析 Agent
 
-上传一份表格文件（CSV / Excel / JSON / Parquet / Feather / HTML 表格），用中文提问。模型**不猜答案**——它自己写 pandas 代码，在隔离的子进程里执行，读结果，错了就看着 traceback 改代码再试一次，最后给出可校验的数值答案。
+上传一份表格文件（CSV / Excel / JSON / Parquet / Feather / HTML 表格）或一张图片（截图、照片、扫描件），用中文提问。模型**不猜答案**——它自己写 pandas 代码，在隔离的子进程里执行，读结果，错了就看着 traceback 改代码再试一次，最后给出可校验的数值答案。
 
 > 这个项目的重点不是"接个大模型做个聊天框"，而是**让 agent 的正确率可以被量化**：
 > 80 道带标准答案的题目（63 道干净数据 + 17 道脏数据）、三种方案对照、可复现的报告。
@@ -54,7 +54,7 @@
 ## 它是怎么工作的
 
 ```
-              用户提问 + 表格文件
+           用户提问 + 表格文件 / 图片
                        │
                        ▼
         ┌──────────────────────────────┐
@@ -133,12 +133,30 @@ python -m app.cli serve
 | JSON | `.json` `.jsonl` `.ndjson` | 对象数组；或 `data` / `records` / `rows` / `items` 里的数组；也兼容 JSON Lines |
 | 列式 | `.parquet` `.feather` | 直接读取，保留原始类型 |
 | HTML | `.html` `.htm` | 取页面里第一张 `<table>` |
+| 图片 | `.png` `.jpg` `.jpeg` `.webp` `.bmp` | 先由视觉模型识别：有表格就还原成 CSV 再分析，没有表格就直接回答 |
 
-读取逻辑集中在 [`app/loaders.py`](app/loaders.py)：CLI、Web 上传和沙箱子进程共用同一份实现，
-所以不会出现"网页能传、命令行不能读"这种不一致。
+表格读取逻辑集中在 [`app/loaders.py`](app/loaders.py)，图片处理在 [`app/vision.py`](app/vision.py)：
+CLI、Web 上传和沙箱子进程共用同一份实现，所以不会出现"网页能传、命令行不能读"这种不一致。
 
-**边界**：这里支持的是**表格类文件**。PDF、Word、图片不是表格，需要先做文本/表格抽取
-（比如 `pdfplumber` + 版面识别），再交给这一层——那是另一条流水线，本项目没有做。
+**图片需要另一个模型。** DeepSeek 的两个模型都是纯文本的，看不了图片，所以图片走独立的
+视觉接口。默认接智谱 `GLM-4.6V-Flash`（免费、OpenAI 兼容、支持 base64），在 `.env` 里填：
+
+```bash
+VISION_API_KEY=你的智谱密钥      # https://open.bigmodel.cn → API Keys
+VISION_BASE_URL=https://open.bigmodel.cn/api/paas/v4
+VISION_MODEL=glm-4.6v-flash
+VISION_FALLBACK_MODELS=glm-4.1v-thinking-flash   # 429 时自动回退
+```
+
+图里**有表格**时，视觉模型只负责把表格转成 CSV，真正的计算仍然由 pandas 完成——
+不会出现"模型看着图估一个数"。图里**没有表格**（照片、图表、文档截图）时，
+才由视觉模型直接回答。
+
+**边界**：PDF 和 Word 还不支持。它们不是表格文件，需要先做文本/版面抽取
+（比如 `pdfplumber`），属于另一条流水线。
+
+> 注意：旧型号 `glm-4v-flash` 只接受图片 URL，不支持 base64，本地文件用不了；
+> 默认值因此是支持 base64 的 `glm-4.6v-flash`。
 
 ### 跑评测
 
@@ -247,7 +265,10 @@ socket 替换成抛异常（防误联网）。这能挡住"模型写出事故"�
 - **不是安全沙箱**。见上。公开部署前必须换成容器后端。
 - **单表分析**。每次只加载一份表格文件（支持 CSV / Excel / JSON / Parquet / Feather / HTML 表格）；
   多表 join 需要扩展数据注册表。
-- **不解析 PDF / Word / 图片**。它们不是表格文件，得先做文本或表格抽取。
+- **PDF / Word 不支持**。它们需要先做文本或版面抽取。
+- **图片依赖外部视觉模型**。没配 `VISION_API_KEY` 时只能上传表格文件；
+  图片识别的准确率取决于图片清晰度和视觉模型本身，表格还原结果会在运行目录里
+  留下 `from_image.csv`，可以人工核对。
 - **置信区间不窄**。干净数据 63 题约 ±2~4 个百分点（合并 3 次运行后），
   脏数据 17 题仍有 ±10 个百分点左右——不要把小数点后的差异当真。
 - **模型输出有随机性**。同一配置的两次运行可能差 4 道题（17 题里），
@@ -273,6 +294,7 @@ app/
   prompts.py      所有提示词
   llm.py          DeepSeek 客户端（OpenAI 兼容）
   loaders.py      多格式读取：CSV / Excel / JSON / Parquet / Feather / HTML
+  vision.py       图片理解：视觉模型转表格 / 直接回答
   profile.py      数据表概况（确定性生成，不进模型）
   schema.py       AgentStep / AgentResult 数据结构
   charts.py       图表产物管理与路径校验
@@ -289,7 +311,7 @@ eval/
   scoring.py               答案归一化与比对
   baselines.py             两条对照基线
   update_readme.py         把报告写回 README 与 docs/results.md
-tests/              86 个测试，含端到端（不打真实接口）
+tests/              106 个测试，含端到端（不打真实接口）
 docs/               架构、评测设计、结果
 ```
 

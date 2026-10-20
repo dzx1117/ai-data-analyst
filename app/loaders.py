@@ -54,6 +54,8 @@ FORMAT_NAMES = {
     ".htm": "HTML 表格",
 }
 
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+
 _ENCODINGS = ("utf-8", "utf-8-sig", "gb18030")
 
 
@@ -63,6 +65,28 @@ class UnsupportedFormat(ValueError):
 
 def is_supported(path: str | Path) -> bool:
     return Path(path).suffix.lower() in TABULAR_SUFFIXES
+
+
+def is_image(path: str | Path) -> bool:
+    return Path(path).suffix.lower() in IMAGE_SUFFIXES
+
+
+def looks_like_image(path: str | Path) -> bool:
+    """按文件头判断是不是真图片，避免把改名的任意文件当图片收下。"""
+    try:
+        with Path(path).open("rb") as handle:
+            head = handle.read(12)
+    except OSError:
+        return False
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return True
+    if head.startswith(b"\xff\xd8\xff"):
+        return True
+    if head.startswith(b"BM"):
+        return True
+    if head.startswith(b"RIFF") and head[8:12] == b"WEBP":
+        return True
+    return False
 
 
 def format_name(path: str | Path) -> str:
@@ -169,6 +193,10 @@ def load_table(path: str | Path, sheet: int | str = 0) -> pd.DataFrame:
     path = Path(path)
     suffix = path.suffix.lower()
 
+    if suffix in IMAGE_SUFFIXES:
+        raise UnsupportedFormat(
+            "图片不是表格文件，需要先经过视觉模型识别（见 app/vision.py）"
+        )
     if suffix not in TABULAR_SUFFIXES:
         raise UnsupportedFormat(
             f"不支持 {suffix or '无扩展名'} 文件；支持：{describe_formats()}"

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .agent import DataAnalystAgent
 from .config import load_settings
-from .loaders import describe_formats, is_supported
+from .loaders import describe_formats, is_image, is_supported
 from .llm import DeepSeekLLM, describe
 
 
@@ -51,8 +51,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ai-data-analyst", description="数据分析 Agent")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    ask = sub.add_parser("ask", help="对一份表格文件提问")
-    ask.add_argument("data", type=Path, help=f"数据文件（{describe_formats()}）")
+    ask = sub.add_parser("ask", help="对一份表格文件或图片提问")
+    ask.add_argument(
+        "data", type=Path, help=f"数据文件（{describe_formats()}）或图片（PNG / JPG）"
+    )
     ask.add_argument("question")
     ask.add_argument("--max-steps", type=int, default=0)
 
@@ -74,15 +76,23 @@ def main(argv: list[str] | None = None) -> int:
     if not args.data.is_file():
         print(f"找不到文件: {args.data}")
         return 1
-    if not is_supported(args.data):
-        print(f"不支持 {args.data.suffix or '无扩展名'} 文件；支持：{describe_formats()}")
+    image = is_image(args.data)
+    if not image and not is_supported(args.data):
+        print(
+            f"不支持 {args.data.suffix or '无扩展名'} 文件；"
+            f"支持：{describe_formats()}，以及图片 PNG / JPG / WEBP / BMP"
+        )
+        return 1
+    if image and not settings.has_vision_key:
+        print("图片需要视觉模型：请在 .env 里配置 VISION_API_KEY。")
         return 1
     if not settings.has_api_key:
         print("没有配置 DEEPSEEK_API_KEY。请把 .env.example 复制成 .env 并填写密钥。")
         return 1
 
     agent = DataAnalystAgent(DeepSeekLLM(settings), settings)
-    result = agent.ask(args.question, args.data, max_steps=args.max_steps or None)
+    runner = agent.ask_image if image else agent.ask
+    result = runner(args.question, args.data, max_steps=args.max_steps or None)
     _print_result(result)
     return 0 if result.answer is not None else 2
 

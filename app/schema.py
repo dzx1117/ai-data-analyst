@@ -21,6 +21,7 @@ class ErrorKind(str, Enum):
     MAX_STEPS = "max_steps"    # 步数耗尽
     LLM_ERROR = "llm_error"    # 接口报错
     SANDBOX = "sandbox"        # 沙箱起不来 / 数据读不进来
+    VISION = "vision"          # 图片理解失败 / 未配置视觉模型
 
 
 @dataclass

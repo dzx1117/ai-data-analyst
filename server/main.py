@@ -34,10 +34,13 @@ from app.config import settings                                       # noqa: E4
 from app.loaders import (                                             # noqa: E402
     describe_formats,
     format_name,
+    IMAGE_SUFFIXES,
     load_table,
+    looks_like_image,
     TABULAR_SUFFIXES,
 )
 from app.profile import build_profile                                # noqa: E402
+from app.vision import MAX_IMAGE_BYTES                               # noqa: E402
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024      # 10 MB
 MAX_QUESTION_CHARS = 500
@@ -85,6 +88,13 @@ def _dataset_dir(dataset_id: str) -> Path:
     return directory
 
 
+def _read_meta(directory: Path) -> dict:
+    try:
+        return json.loads((directory / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
 # ---------------------------------------------------------------------------
 # 路由
 # ---------------------------------------------------------------------------
@@ -103,15 +113,23 @@ def health() -> dict:
 async def upload(file: UploadFile = File(...)) -> dict:
     filename = Path(file.filename or "").name
     suffix = Path(filename).suffix.lower()
-    if suffix not in TABULAR_SUFFIXES:
+    image = suffix in IMAGE_SUFFIXES
+    if image:
+        allowed = "图片（PNG / JPG / WEBP / BMP）、" + describe_formats()
+    else:
+        allowed = describe_formats()
+    if suffix not in TABULAR_SUFFIXES and not image:
         raise HTTPException(
             status_code=400,
-            detail=f"不支持 {suffix or '无扩展名'} 文件；支持：{describe_formats()}",
+            detail=f"不支持 {suffix or '无扩展名'} 文件；支持：{allowed}",
         )
 
     payload = await file.read(MAX_UPLOAD_BYTES + 1)
-    if len(payload) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="文件超过 10 MB")
+    limit = MAX_IMAGE_BYTES if image else MAX_UPLOAD_BYTES
+    if len(payload) > limit:
+        raise HTTPException(
+            status_code=413, detail=f"文件超过 {limit // 1024 // 1024} MB"
+        )
     if not payload:
         raise HTTPException(status_code=400, detail="文件是空的")
 
@@ -121,28 +139,45 @@ async def upload(file: UploadFile = File(...)) -> dict:
     target = directory / f"data{suffix}"
     target.write_bytes(payload)
 
-    try:
-        frame = load_table(target)
-    except Exception as exc:
-        shutil.rmtree(directory, ignore_errors=True)
-        raise HTTPException(
-            status_code=400, detail=f"无法解析 {format_name(target)} 文件：{exc}"
-        ) from exc
+    if image:
+        if not looks_like_image(target):
+            shutil.rmtree(directory, ignore_errors=True)
+            raise HTTPException(status_code=400, detail="这个文件不是有效的图片")
+        meta = {
+            "filename": filename,
+            "format": "图片",
+            "kind": "image",
+            "rows": 0,
+            "columns": [],
+            "profile": "（图片将由视觉模型识别）",
+        }
+    else:
+        try:
+            frame = load_table(target)
+        except Exception as exc:
+            shutil.rmtree(directory, ignore_errors=True)
+            raise HTTPException(
+                status_code=400, detail=f"无法解析 {format_name(target)} 文件：{exc}"
+            ) from exc
 
-    profile = build_profile(frame)
-    meta = {
-        "filename": filename,
-        "format": format_name(target),
-        "rows": int(len(frame)),
-        "columns": [str(c) for c in frame.columns],
-        "profile": profile,
-    }
+        meta = {
+            "filename": filename,
+            "format": format_name(target),
+            "kind": "table",
+            "rows": int(len(frame)),
+            "columns": [str(c) for c in frame.columns],
+            "profile": build_profile(frame),
+        }
     (directory / "meta.json").write_text(
         json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     _prune(_UPLOAD_DIR, KEEP_DATASETS)
 
-    return {"dataset_id": dataset_id, **meta}
+    return {
+        "dataset_id": dataset_id,
+        **meta,
+        "vision_configured": settings.has_vision_key,
+    }
 
 
 class AskRequest(BaseModel):
@@ -152,11 +187,22 @@ class AskRequest(BaseModel):
 
 @app.post("/api/ask")
 async def ask(request: AskRequest) -> dict:
-    data_path = _data_file(_dataset_dir(request.dataset_id))
+    directory = _dataset_dir(request.dataset_id)
+    data_path = _data_file(directory)
+    is_image = _read_meta(directory).get("kind") == "image"
+
     if not settings.has_api_key:
         raise HTTPException(
             status_code=503,
             detail="服务端没有配置 DEEPSEEK_API_KEY，无法调用模型。",
+        )
+    if is_image and not settings.has_vision_key:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "图片需要视觉模型：请在 .env 里配置 VISION_API_KEY。"
+                "默认接口是智谱 GLM-4.6V-Flash（免费）。"
+            ),
         )
 
     ask_id = uuid.uuid4().hex
@@ -165,8 +211,9 @@ async def ask(request: AskRequest) -> dict:
 
     agent = DataAnalystAgent()
     try:
+        runner = agent.ask_image if is_image else agent.ask
         result = await run_in_threadpool(
-            agent.ask, request.question.strip(), data_path, run_dir
+            runner, request.question.strip(), data_path, run_dir
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Agent 执行失败：{exc}") from exc

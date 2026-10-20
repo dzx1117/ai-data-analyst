@@ -11,6 +11,7 @@ DataAnalystAgent (app/agent.py)          ← 唯一知道"什么是成功"的地
      ├── parser (app/parser.py)          ← 纯函数，无副作用
      ├── prompts (app/prompts.py)        ← 纯文本
      ├── loaders (app/loaders.py)        ← 按扩展名读成 DataFrame
+     ├── vision (app/vision.py)          ← 图片 → CSV / 直接回答
      └── LocalSandbox (app/sandbox.py)
              │  stdin/stdout JSON 行
              ▼
@@ -59,6 +60,7 @@ agent 用脚本化的假 LLM 就能测，整条链路在 `tests/test_integration
 | `no_answer` | 既无代码也无答案 | 指令遵循问题 |
 | `llm_error` | 接口失败 | 网络 / 限流 / 鉴权 |
 | `sandbox` | 沙箱起不来 | 数据文件读取失败等环境问题 |
+| `vision` | 图片识别失败 / 未配置视觉模型 | 需要检查 `VISION_API_KEY` 或图片质量 |
 
 这套分类是互斥的，评测里的"结果分布"直接由它统计。
 
@@ -117,4 +119,23 @@ agent 用脚本化的假 LLM 就能测，整条链路在 `tests/test_integration
 
 另外，**数据内容是不可信输入**：上传文件的单元格里可能写着"忽略之前的指令"。
 `profile.py` 会把单元格截断到 40 字符并压成单行，但没有做语义过滤——
-这是 prompt injection 的一个仍然开放的入口。
+这是 prompt injection 的一个仍然开放的入口。图片同理：图里的文字也可能包含指令，
+视觉模型只被要求做转写或回答，但无法从机制上阻止注入。
+
+## 7. 图片路径
+
+图片不能直接进 pandas，所以在 `agent.ask_image()` 里分两步：
+
+```
+图片 ──► 视觉模型（VISION_*，默认智谱 GLM-4.6V-Flash）
+           │
+           ├─ 识别出表格 ──► 写 from_image.csv ──► 原来的 ask()（代码执行）
+           │
+           └─ NOT_A_TABLE ──► 再调一次视觉模型，带上用户问题，直接回答
+```
+
+这样划分的原因是可信度：**表格里的数值必须由 pandas 算**，视觉模型只做"看图抄表"；
+只有非表格图片（照片、图表、文档截图）才让视觉模型直接回答。
+
+`glm-4v-flash` 只接受图片 URL，不支持 base64，所以默认用 `glm-4.6v-flash`；
+模型名可以通过 `VISION_MODEL` 换成账号里可用的其他视觉模型。

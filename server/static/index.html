@@ -111,15 +111,15 @@
     <h1>AI 数据分析 Agent</h1>
     <span class="badge" id="model-badge">…</span>
   </header>
-  <div class="sub">上传一份表格文件，用中文提问。模型自己写 pandas 代码、执行、看结果，答不出来就改代码再来一次。</div>
+  <div class="sub">上传一份表格文件或截图，用中文提问。模型自己写 pandas 代码、执行、看结果，答不出来就改代码再来一次。</div>
 
   <div class="card">
     <div class="drop" id="drop">
       <strong>点击选择数据文件</strong>，或拖拽到这里
-      <div style="font-size:12px;margin-top:6px">CSV / TSV / Excel / JSON / Parquet / Feather / HTML 表格，最大 10 MB</div>
+      <div style="font-size:12px;margin-top:6px">CSV / TSV / Excel / JSON / Parquet / Feather / HTML 表格（最大 10 MB）<br>截图或图片 PNG / JPG / WEBP / BMP（最大 5 MB）</div>
     </div>
     <input type="file" id="file"
-           accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xls,.json,.jsonl,.ndjson,.parquet,.feather,.html,.htm" hidden>
+           accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xls,.json,.jsonl,.ndjson,.parquet,.feather,.html,.htm,.png,.jpg,.jpeg,.webp,.bmp" hidden>
     <div class="meta" id="dataset-meta"></div>
     <div class="row">
       <input type="text" id="question" placeholder="例如：哪个城市的总销售额最高？" disabled>
@@ -197,12 +197,21 @@ async function upload(file) {
     if (!resp.ok) throw new Error(data.detail || "上传失败");
     datasetId = data.dataset_id;
     drop.innerHTML = "<strong>" + escapeHtml(data.filename) + "</strong>　已就绪";
-    $("dataset-meta").innerHTML =
-      "<span>行数 <b>" + data.rows + "</b></span>" +
-      "<span>格式 <b>" + escapeHtml(data.format || "") + "</b></span>" +
-      "<span>列数 <b>" + data.columns.length + "</b></span>" +
-      "<span>字段 <b>" + escapeHtml(data.columns.slice(0, 8).join("、")) +
-      (data.columns.length > 8 ? " …" : "") + "</b></span>";
+    if (data.kind === "image") {
+      $("dataset-meta").innerHTML =
+        "<span>格式 <b>图片</b></span>" +
+        "<span>处理方式 <b>先由视觉模型识别表格或内容</b></span>" +
+        (data.vision_configured
+          ? ""
+          : "<span style='color:var(--err)'>未配置视觉模型（VISION_API_KEY）</span>");
+    } else {
+      $("dataset-meta").innerHTML =
+        "<span>行数 <b>" + data.rows + "</b></span>" +
+        "<span>格式 <b>" + escapeHtml(data.format || "") + "</b></span>" +
+        "<span>列数 <b>" + data.columns.length + "</b></span>" +
+        "<span>字段 <b>" + escapeHtml(data.columns.slice(0, 8).join("、")) +
+        (data.columns.length > 8 ? " …" : "") + "</b></span>";
+    }
     $("question").disabled = false;
     $("ask").disabled = false;
     $("question").focus();

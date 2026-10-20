@@ -57,6 +57,10 @@ class Settings:
     request_timeout: int
     temperature: float
     runs_dir: Path
+    vision_api_key: str
+    vision_base_url: str
+    vision_model: str
+    vision_fallback_models: tuple[str, ...]
 
     @property
     def has_api_key(self) -> bool:
@@ -66,6 +70,14 @@ class Settings:
         否则程序会带着 ``sk-your-key-here`` 去请求接口，报一个看不懂的 401。
         """
         key = self.api_key.strip()
+        if not key or len(key) < 20:
+            return False
+        return key.lower() not in _PLACEHOLDER_KEYS
+
+    @property
+    def has_vision_key(self) -> bool:
+        """图片理解用的是另一个视觉模型，密钥单独配置。"""
+        key = self.vision_api_key.strip()
         if not key or len(key) < 20:
             return False
         return key.lower() not in _PLACEHOLDER_KEYS
@@ -86,6 +98,21 @@ def load_settings() -> Settings:
         request_timeout=_int("AGENT_REQUEST_TIMEOUT", 120),
         temperature=_float("AGENT_TEMPERATURE", 0.0),
         runs_dir=Path(_str("AGENT_RUNS_DIR", str(PROJECT_ROOT / "runs"))),
+        # 图片理解走单独的视觉模型：DeepSeek 的两个模型都是纯文本的。
+        # 默认智谱 GLM-4.6V-Flash（免费、OpenAI 兼容、支持 base64）。
+        vision_api_key=_str("VISION_API_KEY", ""),
+        vision_base_url=_str(
+            "VISION_BASE_URL", "https://open.bigmodel.cn/api/paas/v4"
+        ),
+        vision_model=_str("VISION_MODEL", "glm-4.6v-flash"),
+        # 免费视觉模型经常 429，按顺序回退
+        vision_fallback_models=tuple(
+            name.strip()
+            for name in _str(
+                "VISION_FALLBACK_MODELS", "glm-4.1v-thinking-flash"
+            ).split(",")
+            if name.strip()
+        ),
     )
 
 

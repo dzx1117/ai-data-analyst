@@ -28,6 +28,52 @@ def test_upload_rejects_unsupported_format(client):
     assert "不支持" in resp.json()["detail"]
 
 
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+
+
+def test_upload_accepts_image(client, monkeypatch):
+    monkeypatch.setattr(
+        main_module, "settings", replace(load_settings(), vision_api_key="")
+    )
+    resp = client.post("/api/upload", files={"file": ("shot.png", PNG, "image/png")})
+    assert resp.status_code == 200
+
+    body = resp.json()
+    assert body["kind"] == "image"
+    assert body["format"] == "图片"
+    assert body["columns"] == []
+    assert body["vision_configured"] is False  # 测试环境没有配视觉密钥
+
+
+def test_upload_rejects_a_fake_image(client):
+    resp = client.post(
+        "/api/upload", files={"file": ("shot.png", b"not really a png")}
+    )
+    assert resp.status_code == 400
+    assert "不是有效的图片" in resp.json()["detail"]
+
+
+def test_ask_image_without_vision_key_returns_503(client, monkeypatch):
+    dataset_id = client.post(
+        "/api/upload", files={"file": ("shot.png", PNG, "image/png")}
+    ).json()["dataset_id"]
+    monkeypatch.setattr(
+        main_module,
+        "settings",
+        replace(
+            load_settings(),
+            api_key="sk-" + "x" * 30,
+            vision_api_key="",
+        ),
+    )
+
+    resp = client.post(
+        "/api/ask", json={"dataset_id": dataset_id, "question": "图里是什么？"}
+    )
+    assert resp.status_code == 503
+    assert "VISION_API_KEY" in resp.json()["detail"]
+
+
 def test_upload_rejects_empty_file(client):
     resp = client.post("/api/upload", files={"file": ("empty.csv", b"   ")})
     assert resp.status_code == 400

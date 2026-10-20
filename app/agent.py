@@ -27,6 +27,7 @@ from .parser import extract_code, extract_final, strip_code
 from .profile import build_profile, read_csv_flexible
 from .sandbox import LocalSandbox, new_run_dir
 from .schema import AgentResult, AgentStep, ErrorKind
+from .vision import VisionClient, VisionError, first_line, table_from_reply
 
 _WS_RE = re.compile(r"\s+")
 
@@ -207,6 +208,86 @@ class DataAnalystAgent:
         result.answer = answer
         result.error_kind = error_kind
         result.stop_reason = stop_reason
+        result.total_ms = int((time.perf_counter() - started) * 1000)
+        return result
+
+    # ------------------------------------------------------------------
+    def ask_image(
+        self,
+        question: str,
+        image_path: str | Path,
+        run_dir: str | Path | None = None,
+        max_steps: int | None = None,
+    ) -> AgentResult:
+        """对一张图片提问。
+
+        图里有表格时，先让视觉模型还原成 CSV，再走正常的代码执行流程——
+        这样数值仍然是被 pandas 算出来的，而不是视觉模型看图估的。
+        图里没有表格（照片、图表、文档截图）时，直接由视觉模型回答。
+
+        视觉模型通过 ``VISION_*`` 单独配置，和 DeepSeek 不是同一个接口。
+        """
+        started = time.perf_counter()
+        run_path = Path(run_dir) if run_dir is not None else new_run_dir("image")
+        run_path.mkdir(parents=True, exist_ok=True)
+
+        result = AgentResult(question=question, answer=None, run_dir=str(run_path))
+        result.usage = {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+        }
+
+        try:
+            vision = VisionClient(self.settings)
+            transcript, usage = vision.ask(prompts.IMAGE_TABLE_PROMPT, image_path)
+        except VisionError as exc:
+            return self._vision_failure(result, str(exc), started)
+
+        self._add_usage(result.usage, usage)
+
+        table = table_from_reply(transcript)
+        if table is not None:
+            csv_path = run_path / "from_image.csv"
+            try:
+                table.to_csv(csv_path, index=False, encoding="utf-8-sig")
+            except OSError as exc:
+                return self._vision_failure(
+                    result, f"无法保存识别出的表格：{exc}", started
+                )
+
+            analysis = self.ask(question, csv_path, run_path, max_steps)
+            # 把视觉识别消耗的 token 也算进这次提问
+            self._add_usage(analysis.usage, result.usage)
+            return analysis
+
+        # 没有表格：直接让视觉模型回答
+        try:
+            answer, usage = vision.ask(
+                prompts.image_answer_prompt(question), image_path
+            )
+        except VisionError as exc:
+            return self._vision_failure(result, str(exc), started, usage=result.usage)
+
+        self._add_usage(result.usage, usage)
+        answer = first_line(answer)
+        result.answer = answer or None
+        result.error_kind = ErrorKind.NONE if answer else ErrorKind.NO_ANSWER
+        result.stop_reason = "vision_answer" if answer else "vision_empty"
+        result.total_ms = int((time.perf_counter() - started) * 1000)
+        return result
+
+    @staticmethod
+    def _vision_failure(
+        result: AgentResult,
+        reason: str,
+        started: float,
+        usage: dict | None = None,
+    ) -> AgentResult:
+        if usage is not None:
+            result.usage = usage
+        result.error_kind = ErrorKind.VISION
+        result.stop_reason = reason
         result.total_ms = int((time.perf_counter() - started) * 1000)
         return result
 
