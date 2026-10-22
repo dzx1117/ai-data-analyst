@@ -50,14 +50,15 @@ from app.loaders import (                                             # noqa: E4
     describe_formats,
     format_name,
     IMAGE_SUFFIXES,
-    load_table,
+    load_tables,
     looks_like_image,
     TABULAR_SUFFIXES,
 )
-from app.profile import build_profile                                # noqa: E402
+from app.profile import build_tables_profile                         # noqa: E402
 from app.vision import MAX_IMAGE_BYTES                               # noqa: E402
 
-MAX_UPLOAD_BYTES = 10 * 1024 * 1024      # 10 MB
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024      # 10 MB，单个文件
+MAX_UPLOAD_FILES = 10
 MAX_QUESTION_CHARS = 500
 MAX_CHAT_CHARS = 4000
 KEEP_DATASETS = 20
@@ -89,12 +90,40 @@ def _prune(directory: Path, keep: int) -> None:
         shutil.rmtree(stale, ignore_errors=True)
 
 
+def _data_files(directory: Path) -> list[Path]:
+    """上传时统一存成 ``data_01<扩展名>``，按序号排好序取回来。"""
+    files = [
+        path
+        for path in directory.iterdir()
+        if path.is_file()
+        and path.stem.startswith("data")
+        and path.suffix.lower() in (TABULAR_SUFFIXES | IMAGE_SUFFIXES)
+    ]
+    if not files:
+        raise HTTPException(status_code=404, detail="找不到该数据集")
+    return sorted(files, key=lambda path: path.name)
+
+
 def _data_file(directory: Path) -> Path:
-    """上传时统一存成 ``data<扩展名>``，这里按文件名找回来。"""
-    for path in sorted(directory.iterdir()):
-        if path.is_file() and path.stem == "data":
-            return path
-    raise HTTPException(status_code=404, detail="找不到该数据集")
+    """单文件数据集（图片）的入口。"""
+    return _data_files(directory)[0]
+
+
+def _dataset_sources(directory: Path) -> list[tuple[str, Path]]:
+    """把上传目录还原成 [(表名, 路径)]，表名取用户上传时的文件名。"""
+    meta = _read_meta(directory)
+    names = {
+        str(entry.get("stored")): str(entry.get("name") or "")
+        for entry in meta.get("files", [])
+        if entry.get("stored")
+    }
+    sources = []
+    for path in _data_files(directory):
+        name = names.get(path.name) or (
+            path.stem if path.stem != "data" else "table"
+        )
+        sources.append((name, path))
+    return sources
 
 
 def _dataset_dir(dataset_id: str) -> Path:
@@ -103,7 +132,7 @@ def _dataset_dir(dataset_id: str) -> Path:
     directory = _UPLOAD_DIR / dataset_id
     if not directory.is_dir():
         raise HTTPException(status_code=404, detail="找不到该数据集")
-    _data_file(directory)  # 不存在会抛 404
+    _data_files(directory)  # 不存在会抛 404
     return directory
 
 
@@ -184,63 +213,127 @@ def health() -> dict:
 
 
 @app.post("/api/upload")
-async def upload(file: UploadFile = File(...)) -> dict:
-    filename = Path(file.filename or "").name
-    suffix = Path(filename).suffix.lower()
-    image = suffix in IMAGE_SUFFIXES
-    if image:
-        allowed = "图片（PNG / JPG / WEBP / BMP）、" + describe_formats()
-    else:
-        allowed = describe_formats()
-    if suffix not in TABULAR_SUFFIXES and not image:
+async def upload(
+    files: list[UploadFile] | None = File(default=None),
+    file: UploadFile | None = File(default=None),
+) -> dict:
+    """上传一个或多个表格文件；图片只能单张上传。"""
+    uploads = [item for item in (files or []) if item is not None]
+    if file is not None:
+        uploads.append(file)
+    if not uploads:
+        raise HTTPException(status_code=400, detail="没有收到文件")
+    if len(uploads) > MAX_UPLOAD_FILES:
         raise HTTPException(
-            status_code=400,
-            detail=f"不支持 {suffix or '无扩展名'} 文件；支持：{allowed}",
+            status_code=400, detail=f"一次最多上传 {MAX_UPLOAD_FILES} 个文件"
         )
 
-    payload = await file.read(MAX_UPLOAD_BYTES + 1)
-    limit = MAX_IMAGE_BYTES if image else MAX_UPLOAD_BYTES
-    if len(payload) > limit:
+    prepared: list[tuple[str, str, bool, bytes]] = []
+    for item in uploads:
+        filename = Path(item.filename or "").name
+        suffix = Path(filename).suffix.lower()
+        image = suffix in IMAGE_SUFFIXES
+        if suffix not in TABULAR_SUFFIXES and not image:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"不支持 {suffix or '无扩展名'} 文件；"
+                    f"支持：图片（PNG / JPG / WEBP / BMP）、{describe_formats()}"
+                ),
+            )
+        limit = MAX_IMAGE_BYTES if image else MAX_UPLOAD_BYTES
+        payload = await item.read(limit + 1)
+        if len(payload) > limit:
+            raise HTTPException(
+                status_code=413,
+                detail=f"{filename} 超过 {limit // 1024 // 1024} MB",
+            )
+        if not payload:
+            raise HTTPException(status_code=400, detail=f"{filename} 是空的")
+        prepared.append((filename, suffix, image, payload))
+
+    if any(entry[2] for entry in prepared) and len(prepared) > 1:
         raise HTTPException(
-            status_code=413, detail=f"文件超过 {limit // 1024 // 1024} MB"
+            status_code=400, detail="图片只能单张上传；表格可以多个一起传"
         )
-    if not payload:
-        raise HTTPException(status_code=400, detail="文件是空的")
 
     dataset_id = uuid.uuid4().hex
     directory = _UPLOAD_DIR / dataset_id
     directory.mkdir(parents=True, exist_ok=True)
-    target = directory / f"data{suffix}"
-    target.write_bytes(payload)
 
-    if image:
-        if not looks_like_image(target):
-            shutil.rmtree(directory, ignore_errors=True)
-            raise HTTPException(status_code=400, detail="这个文件不是有效的图片")
+    files_meta: list[dict] = []
+    table_sources: list[tuple[str, Path]] = []
+    try:
+        for index, (filename, suffix, image, payload) in enumerate(prepared, start=1):
+            stored = f"data_{index:02d}{suffix}"
+            target = directory / stored
+            target.write_bytes(payload)
+            if image and not looks_like_image(target):
+                raise HTTPException(
+                    status_code=400, detail=f"{filename} 不是有效的图片"
+                )
+            files_meta.append(
+                {
+                    "name": Path(filename).stem or "table",
+                    "filename": filename,
+                    "stored": stored,
+                    "format": "图片" if image else format_name(target),
+                }
+            )
+            if not image:
+                table_sources.append((Path(filename).stem or "table", target))
+    except HTTPException:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise
+    except OSError as exc:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise HTTPException(status_code=500, detail=f"文件保存失败：{exc}") from exc
+
+    if len(prepared) == 1 and prepared[0][2]:
         meta = {
-            "filename": filename,
+            "filename": prepared[0][0],
+            "files": files_meta,
             "format": "图片",
             "kind": "image",
+            "table_count": 0,
             "rows": 0,
             "columns": [],
+            "tables": [],
             "profile": "（图片将由视觉模型识别）",
         }
     else:
         try:
-            frame = load_table(target)
+            tables = load_tables(table_sources)
         except Exception as exc:
             shutil.rmtree(directory, ignore_errors=True)
             raise HTTPException(
-                status_code=400, detail=f"无法解析 {format_name(target)} 文件：{exc}"
+                status_code=400, detail=f"无法解析表格文件：{exc}"
             ) from exc
 
+        first = next(iter(tables.values()))
         meta = {
-            "filename": filename,
-            "format": format_name(target),
+            "filename": (
+                "、".join(entry[0] for entry in prepared)
+                if len(prepared) > 1
+                else prepared[0][0]
+            ),
+            "files": files_meta,
+            "format": "、".join(
+                dict.fromkeys(entry["format"] for entry in files_meta)
+            ),
             "kind": "table",
-            "rows": int(len(frame)),
-            "columns": [str(c) for c in frame.columns],
-            "profile": build_profile(frame),
+            "table_count": len(tables),
+            "rows": int(len(first)),
+            "columns": [str(c) for c in first.columns],
+            "tables": [
+                {
+                    "name": name,
+                    "rows": int(len(frame)),
+                    "columns": [str(c) for c in frame.columns],
+                }
+                for name, frame in tables.items()
+            ],
+            "profile": build_tables_profile(tables),
         }
     (directory / "meta.json").write_text(
         json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -262,8 +355,9 @@ class AskRequest(BaseModel):
 @app.post("/api/ask")
 async def ask(request: AskRequest) -> dict:
     directory = _dataset_dir(request.dataset_id)
-    data_path = _data_file(directory)
-    is_image = _read_meta(directory).get("kind") == "image"
+    kind = _read_meta(directory).get("kind", "table")
+    is_image = kind == "image"
+    data = _data_file(directory) if is_image else _dataset_sources(directory)
 
     if not settings.has_api_key:
         raise HTTPException(
@@ -287,7 +381,7 @@ async def ask(request: AskRequest) -> dict:
     try:
         runner = agent.ask_image if is_image else agent.ask
         result = await run_in_threadpool(
-            runner, request.question.strip(), data_path, run_dir
+            runner, request.question.strip(), data, run_dir
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Agent 执行失败：{exc}") from exc
@@ -322,12 +416,17 @@ def chat(request: ChatRequest):
     history = store.load(conversation_id)
 
     dataset_dir = None
-    data_path = None
+    data = None
     meta: dict = {}
     if request.dataset_id:
         dataset_dir = _dataset_dir(request.dataset_id)
-        data_path = _data_file(dataset_dir)
         meta = _read_meta(dataset_dir)
+        kind = meta.get("kind", "table")
+        data = (
+            _data_file(dataset_dir)
+            if kind == "image"
+            else _dataset_sources(dataset_dir)
+        )
     kind = meta.get("kind", "table")
     use_analysis = dataset_dir is not None and (
         kind == "table" or (kind == "image" and request.analyze_image)
@@ -354,7 +453,7 @@ def chat(request: ChatRequest):
         if kind == "image" and not use_analysis:
             try:
                 name = store.add_image(
-                    conversation_id, data_path.read_bytes(), data_path.suffix
+                    conversation_id, data.read_bytes(), data.suffix
                 )
             except (OSError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=f"图片读取失败：{exc}") from exc
@@ -394,7 +493,7 @@ def chat(request: ChatRequest):
             try:
                 runner = agent.ask_image if kind == "image" else agent.ask
                 result = runner(
-                    _contextual_question(question, history), data_path, run_dir
+                    _contextual_question(question, history), data, run_dir
                 )
             except Exception as exc:  # 不把内部堆栈直接甩给前端
                 yield _sse("error", {"detail": f"Agent 执行失败：{exc}"})

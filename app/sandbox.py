@@ -31,6 +31,7 @@ from collections import deque
 from pathlib import Path
 
 from .config import load_settings
+from .loaders import resolve_sources
 from .schema import StepResult
 
 WORKER_PATH = Path(__file__).resolve().parent / "worker.py"
@@ -93,11 +94,18 @@ class LocalSandbox:
 
     def __init__(
         self,
-        data_path: str | os.PathLike,
+        data_path: str | os.PathLike | list,
         workdir: str | os.PathLike,
         timeout: float | None = None,
     ) -> None:
-        self.data_path = os.path.abspath(str(data_path))
+        # 单文件、目录、[(表名, 路径)] 列表都接受，由 loaders 统一展开
+        self.sources: list[tuple[str, str]] = [
+            (name, os.path.abspath(str(path)))
+            for name, path in resolve_sources(data_path)
+        ]
+        if not self.sources:
+            raise ValueError("没有可读取的表格文件")
+        self.data_path = self.sources[0][1]
         self.workdir = os.path.abspath(str(workdir))
         self.timeout = float(timeout if timeout is not None else load_settings().exec_timeout)
         self.python = sys.executable
@@ -148,7 +156,9 @@ class LocalSandbox:
                 {
                     "type": "init",
                     "id": self._msg_id,
-                    "path": self.data_path,
+                    "tables": [
+                        {"name": name, "path": path} for name, path in self.sources
+                    ],
                     "workdir": self.workdir,
                     "nonce": self._nonce,
                 }
@@ -163,7 +173,8 @@ class LocalSandbox:
                 detail = payload.get("error", "")
             detail = detail or "\n".join(self._stderr_lines)
             self._kill()
-            raise RuntimeError(f"沙箱初始化失败（读取 {self.data_path}）：\n{detail}")
+            label = "、".join(name for name, _ in self.sources)
+            raise RuntimeError(f"沙箱初始化失败（读取 {label}）：\n{detail}")
 
     def _pump_stdout(self, proc: subprocess.Popen, q: queue.Queue) -> None:
         try:

@@ -136,3 +136,20 @@ def test_chart_paths_are_collected(tiny_csv):
 
     assert len(result.charts) == 1
     assert result.charts[0].endswith(".png")
+
+
+def test_multiple_tables_are_available_by_name(tmp_path):
+    orders = tmp_path / "orders.csv"
+    orders.write_text("city,pay_amount\n上海,10\n北京,20\n", encoding="utf-8")
+    customers = tmp_path / "customers.csv"
+    customers.write_text("city,level\n上海,A\n北京,B\n", encoding="utf-8")
+
+    code = "```python\nprint(tables['customers']['level'].tolist())\n```"
+    agent, llm = make_agent([code, "FINAL_ANSWER: A、B"])
+    result = agent.ask("两张表分别有哪些等级？", [orders, customers])
+
+    assert result.answer == "A、B"
+    assert result.steps[0].result.ok, result.steps[0].result.error
+    system = llm.seen[0][0]["content"]
+    assert "orders" in system and "customers" in system
+    assert "tables" in system

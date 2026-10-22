@@ -23,8 +23,9 @@ from pathlib import Path
 from . import prompts
 from .config import Settings, load_settings
 from .llm import DeepSeekLLM, LLM, LLMError
+from .loaders import load_tables
 from .parser import extract_code, extract_final, strip_code
-from .profile import build_profile, read_csv_flexible
+from .profile import build_tables_profile
 from .sandbox import LocalSandbox, new_run_dir
 from .schema import AgentResult, AgentStep, ErrorKind
 from .vision import VisionClient, VisionError, first_line, table_from_reply
@@ -41,14 +42,15 @@ class DataAnalystAgent:
     def ask(
         self,
         question: str,
-        data_path: str | Path,
+        data_path: str | Path | list,
         run_dir: str | Path | None = None,
         max_steps: int | None = None,
     ) -> AgentResult:
-        """对一份表格文件提问。
+        """对一份或多份表格提问。
 
-        ``data_path`` 可以是 CSV / TSV / Excel / JSON / Parquet / Feather /
-        HTML 表格，读取逻辑在 :mod:`app.loaders`。
+        ``data_path`` 可以是单个文件、一个目录，或 ``(表名, 路径)`` 列表；
+        多张表在解释器里以 ``tables`` 字典暴露，``df`` 是第一张表。
+        读取逻辑在 :mod:`app.loaders`。
         """
         started = time.perf_counter()
         budget = int(max_steps or self.settings.max_steps)
@@ -63,7 +65,7 @@ class DataAnalystAgent:
         }
 
         try:
-            profile = build_profile(read_csv_flexible(data_path))
+            profile = build_tables_profile(load_tables(data_path))
         except Exception as exc:
             result.error_kind = ErrorKind.SANDBOX
             result.stop_reason = f"读取数据失败: {exc}"

@@ -1,6 +1,6 @@
 # AI 数据分析 Agent
 
-一个输入框，聊什么都行：普通问题直接对话，发图片让它读图并追问，上传表格时它**不猜答案**——自己写 pandas 代码，在隔离的子进程里执行，读结果，错了就看着 traceback 改代码再试一次，最后给出可校验的数值答案。回答逐字流式输出，会话可刷新续聊；你主动告诉它的长期信息会跨会话记住。
+一个输入框，聊什么都行：普通问题直接对话，发图片让它读图并追问，上传表格时（一份或多份，支持从 PDF / Word 里抽表）它**不猜答案**——自己写 pandas 代码，在隔离的子进程里执行，读结果，错了就看着 traceback 改代码再试一次，最后给出可校验的数值答案。回答逐字流式输出，会话可刷新续聊；你主动告诉它的长期信息会跨会话记住。
 
 > 这个项目的重点不是"接个大模型做个聊天框"，而是**让 agent 的正确率可以被量化**：
 > 80 道带标准答案的题目（63 道干净数据 + 17 道脏数据）、三种方案对照、可复现的报告。
@@ -61,7 +61,7 @@
 | 只有文字 | 多轮对话，SSE 流式输出 | DeepSeek |
 | 图片（默认） | 多模态对话，可以就图片继续追问 | 智谱视觉模型 |
 | 图片 + 勾选「按表格计算」 | 先转写 CSV，再走代码执行 | 视觉模型 + DeepSeek |
-| 表格文件 | 数据分析 Agent（写代码、执行、自纠错） | DeepSeek |
+| 表格文件（一份或多份） | 数据分析 Agent（写代码、执行、自纠错） | DeepSeek |
 
 几个实现上的选择：
 
@@ -113,6 +113,10 @@
 没有 JSON function-calling，没有工具注册表——因为数据分析的动作空间是开放的，
 用代码表达比用一堆工具 schema 表达更自然，也更容易复用中间变量。
 
+**多表**沿用同一套循环：解释器里除了第一张表 `df`，还有一个 `tables` 字典
+（表名来自文件名），跨表问题就写成 `orders.merge(customers, on="customer_id")`。
+数据概况由 pandas 对每张表各生成一段，模型一开始就知道所有表的列名和样例。
+
 ### 为什么是"代码"而不是"工具调用"
 
 | | 代码块（本项目） | JSON function calling |
@@ -139,8 +143,12 @@ copy .env.example .env            # Windows
 # cp .env.example .env            # macOS / Linux
 # 然后把 DEEPSEEK_API_KEY 填进 .env
 
-# 3. 命令行试用（换成 .xlsx / .json / .parquet 也一样）
+# 3. 命令行试用（换成 .xlsx / .json / .parquet / .pdf / .docx 也一样）
 python -m app.cli ask eval/datasets/orders.csv "哪个城市的总销售额最高？"
+# 多表：再带一份，代码里用 tables["customers"] 取
+python -m app.cli ask orders.csv "各城市的订单金额合计是多少？" --with customers.csv
+# 也可以直接指一个目录，里面的表格会全部加载
+python -m app.cli ask ./my_tables "帮我看看这些表怎么关联"
 
 # 4. 或者启动网页
 python -m app.cli serve
@@ -158,9 +166,13 @@ python -m app.cli serve
 | JSON | `.json` `.jsonl` `.ndjson` | 对象数组；或 `data` / `records` / `rows` / `items` 里的数组；也兼容 JSON Lines |
 | 列式 | `.parquet` `.feather` | 直接读取，保留原始类型 |
 | HTML | `.html` `.htm` | 取页面里第一张 `<table>` |
+| PDF | `.pdf` | 用 `pdfplumber` 抽取所有表格；`df` 是第一张，其余进 `tables` |
+| Word | `.docx` | 用 `python-docx` 抽取所有表格，规则同上 |
 | 图片 | `.png` `.jpg` `.jpeg` `.webp` `.bmp` | 先由视觉模型识别：有表格就还原成 CSV 再分析，没有表格就直接回答 |
 
-表格读取逻辑集中在 [`app/loaders.py`](app/loaders.py)，图片处理在 [`app/vision.py`](app/vision.py)：
+一次可以传多份表格文件，也可以传一个目录；每个文件按文件名（不含扩展名）成为
+`tables` 里的一项，`df` 固定是第一张表。重名会自动加 `_2 / _3`。
+读取逻辑集中在 [`app/loaders.py`](app/loaders.py)，图片处理在 [`app/vision.py`](app/vision.py)：
 CLI、Web 上传和沙箱子进程共用同一份实现，所以不会出现"网页能传、命令行不能读"这种不一致。
 
 **图片需要另一个模型。** DeepSeek 的两个模型都是纯文本的，看不了图片，所以图片走独立的
@@ -177,8 +189,9 @@ VISION_FALLBACK_MODELS=glm-4.1v-thinking-flash   # 429 时自动回退
 不会出现"模型看着图估一个数"。图里**没有表格**（照片、图表、文档截图）时，
 才由视觉模型直接回答。
 
-**边界**：PDF 和 Word 还不支持。它们不是表格文件，需要先做文本/版面抽取
-（比如 `pdfplumber`），属于另一条流水线。
+**边界**：PDF / Word 抽的是**真正的表格对象**，不是把整页文字当数据。
+扫描件（图片 PDF）和纯文字文档里没有可抽取的表格，会明确报错；
+这类文件需要先做 OCR 或版面抽取，属于另一条流水线。
 
 > 注意：旧型号 `glm-4v-flash` 只接受图片 URL，不支持 base64，本地文件用不了；
 > 默认值因此是支持 base64 的 `glm-4.6v-flash`。
@@ -288,9 +301,10 @@ socket 替换成抛异常（防误联网）。这能挡住"模型写出事故"�
 ## 已知限制
 
 - **不是安全沙箱**。见上。公开部署前必须换成容器后端。
-- **单表分析**。每次只加载一份表格文件（支持 CSV / Excel / JSON / Parquet / Feather / HTML 表格）；
-  多表 join 需要扩展数据注册表。
-- **PDF / Word 不支持**。它们需要先做文本或版面抽取。
+- **多表但不跨请求**。一次可以加载多份表格并做 join；但每个问题仍然是一个新沙箱，
+  不会记住上一题上传过的表，也没有持久化的数据注册表。
+- **PDF / Word 只抽表格对象**。扫描件、纯文字文档和跨页合并的复杂版式抽不出来；
+  抽出来的表按第一行当表头，遇到无表头或多层表头需要人工核对一遍。
 - **图片依赖外部视觉模型**。没配 `VISION_API_KEY` 时不能发图片；
   图片识别的准确率取决于图片清晰度和视觉模型本身，表格还原结果会在运行目录里
   留下 `from_image.csv`，可以人工核对。
@@ -311,7 +325,8 @@ socket 替换成抛异常（防误联网）。这能挡住"模型写出事故"�
   好在参考实现很短，可以逐条人工复核。
 - **脏数据的清洗口径是我定的**。比如"重复行保留第一条""退款包含 是/Y/True"，
   题目里写明了业务口径；换一套口径，标准答案会变。
-- **元数据放在 prompt 里**。列很多（>100）的大表会导致 prompt 过长，需要改成两阶段检索。
+- **元数据放在 prompt 里**。表多或列多（合计 >100 列）的大数据集会让 prompt 过长；
+  多表时最多展开前 12 张表的概况，其余表仍可通过 `tables` 访问但模型看不到列名。
 - **依赖模型的指令遵循能力**。模型如果坚持不写 `FINAL_ANSWER`，会被记为 `no_answer`
   （系统给了一次修复机会）。
 
@@ -327,7 +342,7 @@ app/
   parser.py       从回复中抽代码块和 FINAL_ANSWER
   prompts.py      所有提示词
   llm.py          DeepSeek 客户端（OpenAI 兼容）
-  loaders.py      多格式读取：CSV / Excel / JSON / Parquet / Feather / HTML
+  loaders.py      多格式读取：CSV / Excel / JSON / Parquet / Feather / HTML / PDF / Word，支持多表
   vision.py       图片理解：视觉模型转表格 / 直接回答
   chat.py         多轮对话：模型路由、流式输出、会话存储
   memory.py       长期记忆：事实提取、去重、注入 system prompt
@@ -347,7 +362,7 @@ eval/
   scoring.py               答案归一化与比对
   baselines.py             两条对照基线
   update_readme.py         把报告写回 README 与 docs/results.md
-tests/              132 个测试，含端到端（不打真实接口）
+tests/              144 个测试，含端到端（不打真实接口）
 docs/               架构、评测设计、结果
 ```
 

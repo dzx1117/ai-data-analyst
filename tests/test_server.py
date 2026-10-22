@@ -23,7 +23,7 @@ def test_health_never_returns_the_key(client):
 
 
 def test_upload_rejects_unsupported_format(client):
-    resp = client.post("/api/upload", files={"file": ("report.pdf", b"%PDF-1.4")})
+    resp = client.post("/api/upload", files={"file": ("report.zip", b"PK\x03\x04")})
     assert resp.status_code == 400
     assert "不支持" in resp.json()["detail"]
 
@@ -51,6 +51,56 @@ def test_upload_rejects_a_fake_image(client):
     )
     assert resp.status_code == 400
     assert "不是有效的图片" in resp.json()["detail"]
+
+
+def test_upload_accepts_multiple_tables(client):
+    resp = client.post(
+        "/api/upload",
+        files=[
+            (
+                "files",
+                ("orders.csv", "id,city,pay\n1,上海,10\n2,北京,20\n".encode(), "text/csv"),
+            ),
+            ("files", ("customers.csv", "id,name\n1,张三\n".encode(), "text/csv")),
+        ],
+    )
+    assert resp.status_code == 200
+
+    body = resp.json()
+    assert body["kind"] == "table"
+    assert body["table_count"] == 2
+    assert [table["name"] for table in body["tables"]] == ["orders", "customers"]
+    assert body["rows"] == 2  # 第一张表的行数，前端用它做预览
+    assert "customers" in body["profile"]
+
+
+def test_upload_accepts_pdf_table(client, tmp_path):
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle
+
+    path = tmp_path / "report.pdf"
+    table = Table([["city", "amount"], ["Shanghai", "1"]])
+    table.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 1, colors.black)]))
+    SimpleDocTemplate(str(path), pagesize=A4).build([table])
+
+    resp = client.post("/api/upload", files={"file": ("report.pdf", path.read_bytes())})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["kind"] == "table"
+    assert body["columns"] == ["city", "amount"]
+
+
+def test_upload_rejects_image_mixed_with_tables(client):
+    resp = client.post(
+        "/api/upload",
+        files=[
+            ("files", ("a.csv", b"x\n1\n", "text/csv")),
+            ("files", ("shot.png", PNG, "image/png")),
+        ],
+    )
+    assert resp.status_code == 400
+    assert "图片只能单张上传" in resp.json()["detail"]
 
 
 def test_ask_image_without_vision_key_returns_503(client, monkeypatch):

@@ -221,9 +221,9 @@
       <textarea id="input" rows="1" maxlength="4000" placeholder="问点什么，或者上传表格 / 图片…"></textarea>
       <button id="send">发送</button>
     </div>
-    <input type="file" id="file" hidden
-           accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xls,.json,.jsonl,.ndjson,.parquet,.feather,.html,.htm,.png,.jpg,.jpeg,.webp,.bmp">
-    <div class="hint">表格 CSV / Excel / JSON / Parquet / Feather / HTML（10 MB）· 图片 PNG / JPG / WEBP / BMP（5 MB）</div>
+    <input type="file" id="file" hidden multiple
+           accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xls,.json,.jsonl,.ndjson,.parquet,.feather,.html,.htm,.pdf,.docx,.png,.jpg,.jpeg,.webp,.bmp">
+    <div class="hint">表格 CSV / Excel / JSON / Parquet / Feather / HTML / PDF / Word，可一次传多个（每个 10 MB）· 图片 PNG / JPG / WEBP / BMP（5 MB）</div>
     <div class="foot">代码在隔离子进程里执行，有超时和断网限制；它不是安全边界，请只上传愿意公开的数据。</div>
   </footer>
 </div>
@@ -616,18 +616,28 @@ async function streamChat(payload, handlers) {
 // ---------------------------------------------------------------------------
 $("attach").onclick = () => $("file").click();
 $("file").onchange = (event) => {
-  if (event.target.files.length) upload(event.target.files[0]);
+  const files = Array.from(event.target.files || []);
+  if (files.length) upload(files);
   event.target.value = "";
 };
 
-async function upload(file) {
+async function upload(files) {
   const nameEl = $("att-name");
   $("attachment").hidden = false;
   $("att-preview").hidden = true;
-  nameEl.textContent = "正在上传 " + file.name + "…";
+
+  const images = files.filter((file) => /\.(png|jpe?g|webp|bmp)$/i.test(file.name));
+  if (images.length && files.length > 1) {
+    addErrorBubble("图片只能单张上传；表格可以多个一起传。");
+    $("attachment").hidden = true;
+    return;
+  }
+  nameEl.textContent = files.length > 1
+    ? "正在上传 " + files.length + " 个文件…"
+    : "正在上传 " + files[0].name + "…";
 
   const form = new FormData();
-  form.append("file", file);
+  for (const file of files) form.append("files", file);
   try {
     const resp = await fetch("/api/upload", { method: "POST", body: form });
     const data = await resp.json();
@@ -638,7 +648,8 @@ async function upload(file) {
       dataset_id: data.dataset_id,
       kind: data.kind,
       filename: data.filename,
-      previewUrl: data.kind === "image" ? URL.createObjectURL(file) : null,
+      tableCount: data.table_count || 0,
+      previewUrl: data.kind === "image" ? URL.createObjectURL(files[0]) : null,
       analyzeImage: false,
     };
     renderAttachment();
@@ -657,7 +668,9 @@ function renderAttachment() {
   const box = $("attachment");
   if (!pending) { box.hidden = true; return; }
   box.hidden = false;
-  $("att-name").textContent = pending.filename;
+  $("att-name").textContent = pending.tableCount > 1
+    ? pending.filename + "（" + pending.tableCount + " 张表）"
+    : pending.filename;
   const preview = $("att-preview");
   preview.hidden = !pending.previewUrl;
   if (pending.previewUrl) preview.src = pending.previewUrl;

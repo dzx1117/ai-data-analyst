@@ -12,7 +12,7 @@
      │        ├── DeepSeekLLM (app/llm.py)    ← 只负责一次 chat 调用
      │        ├── parser (app/parser.py)      ← 纯函数，无副作用
      │        ├── prompts (app/prompts.py)    ← 纯文本
-     │        ├── loaders (app/loaders.py)    ← 按扩展名读成 DataFrame
+     │        ├── loaders (app/loaders.py)    ← 按扩展名读成 DataFrame，支持多表 / PDF / Word
      │        ├── vision (app/vision.py)      ← 图片 → CSV / 直接回答
      │        └── LocalSandbox (app/sandbox.py)
      │                │  stdin/stdout JSON 行
@@ -33,6 +33,18 @@
 `agent.py` 不 import fastapi，`sandbox.py` 不 import openai。
 每一层都能单独测：parser 和 scoring 是纯函数，sandbox 用一个 tmp CSV 就能测，
 agent 用脚本化的假 LLM 就能测，整条链路在 `tests/test_integration.py` 里跑。
+
+### 数据加载：多表与文档
+
+- `resolve_sources()` 把「单个文件 / 目录 / `(表名, 路径)` 列表」统一展开成
+  `[(表名, 路径)]`，不做去重。
+- `load_tables()` 负责真正读取并按出现顺序分配唯一表名；PDF 用 `pdfplumber`、
+  Word 用 `python-docx` 抽出文件里的**所有表格对象**，分别成为一张表。
+- 解释器里 `df` 固定是第一张表，`tables` 是 `{表名: DataFrame}`；
+  `profile.build_tables_profile()` 对每张表各生成一段概况，最多展开 12 张。
+- 父进程（生成 profile）和 worker（执行代码）调用的是同一个 `load_tables()`，
+  所以模型看到的表名和运行时 `tables` 里的键一定一致——包括 PDF 展开出的
+  `report_2`、重名追加的 `_2` 这类情况。
 
 ## 2. 循环的状态机
 
@@ -81,8 +93,8 @@ agent 用脚本化的假 LLM 就能测，整条链路在 `tests/test_integration
 父进程和子进程之间只有 JSON 行：
 
 ```
-父 → 子   {"type":"init","id":0,"path":"...","workdir":"...","nonce":"__RESULT__ab12__"}
-子 → 父   __RESULT__ab12__{"type":"ready","id":0,"ok":true,"rows":5000,...}
+父 → 子   {"type":"init","id":0,"tables":[{"name":"orders","path":"..."}],"workdir":"...","nonce":"__RESULT__ab12__"}
+子 → 父   __RESULT__ab12__{"type":"ready","id":0,"ok":true,"rows":5000,"tables":{"orders":[5000,11]},...}
 
 父 → 子   {"type":"run","id":7,"code":"print(df.shape)"}
 子 → 父   __RESULT__ab12__{"type":"run_result","id":7,"ok":true,"stdout":"(5000, 11)\n",...}
@@ -97,7 +109,7 @@ agent 用脚本化的假 LLM 就能测，整条链路在 `tests/test_integration
 3. **`sys.exit()` 会杀死 worker**。用 `except BaseException` 兜住，进程继续存活。
 4. **超时要杀整棵进程树**。Windows 上用 `taskkill /F /T /PID`，
    POSIX 上用 `killpg`——只 kill 父进程会留下孙进程占着管道。
-5. **超时后状态丢失**。worker 被重建，`df` 重新加载，其它变量没了。
+5. **超时后状态丢失**。worker 被重建，`df` 和 `tables` 重新加载，其它变量没了。
    观察文本里会明确告诉模型这一点，它才知道要重算。
 
 ## 4. 状态模型
@@ -106,7 +118,7 @@ agent 用脚本化的假 LLM 就能测，整条链路在 `tests/test_integration
 - **问题之间不保留**：每次 `ask()` 新建一个 `LocalSandbox`，进程销毁即清空。
   如果跨题保留，第二题可能悄悄用到第一题定义的 `result` 变量，
   评测结果就完全不可信了。
-- **每步回传变量清单**：worker 返回 `{"df":"DataFrame(5000, 11)","top":"Series(6)"}`，
+- **每步回传变量清单**：worker 返回 `{"df":"DataFrame(5000, 11)","tables":"dict(len=2)","top":"Series(6)"}`，
   模型能确认自己上一步留下了什么，减少"变量名记错"。
 
 ## 5. 输出截断

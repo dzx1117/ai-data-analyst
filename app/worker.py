@@ -58,7 +58,7 @@ def _block_network() -> None:
     _network_blocked = True
 
 
-def _make_namespace(data_path: str) -> dict:
+def _make_namespace(sources: list[tuple[str, str]]) -> dict:
     import matplotlib
 
     matplotlib.use("Agg")
@@ -75,19 +75,43 @@ def _make_namespace(data_path: str) -> dict:
     ]
     plt.rcParams["axes.unicode_minus"] = False
 
-    from loaders import load_table  # 与 app/loaders.py 同一个实现
+    from loaders import load_tables  # 与 app/loaders.py 同一个实现
 
-    df = load_table(data_path)
+    tables = load_tables([(name, path) for name, path in sources])
+    if not tables:
+        raise ValueError("没有可读取的表格")
+    df = next(iter(tables.values()))
 
     ns: dict = {
         "__name__": "__agent__",
         "__builtins__": __builtins__,
         "df": df,
+        "tables": tables,
         "pd": pd,
         "np": np,
         "plt": plt,
     }
     return ns
+
+
+def _init_sources(message: dict) -> list[tuple[str, str]]:
+    """init 消息里的数据来源；兼容旧客户端的 path / csv 字段。"""
+    raw = message.get("tables")
+    if not raw:
+        return [
+            (
+                str(message.get("name") or "table"),
+                message.get("path") or message["csv"],
+            )
+        ]
+    sources: list[tuple[str, str]] = []
+    for item in raw:
+        if isinstance(item, dict):
+            sources.append((str(item.get("name") or "table"), item["path"]))
+        else:
+            name, path = item
+            sources.append((str(name), path))
+    return sources
 
 
 # --------------------------------------------------------------------------
@@ -245,8 +269,7 @@ def main() -> int:
             os.makedirs(workdir, exist_ok=True)
             os.chdir(workdir)
             try:
-                # 旧客户端发 "csv"，新客户端发 "path"，两个都接受
-                ns = _make_namespace(message.get("path") or message["csv"])
+                ns = _make_namespace(_init_sources(message))
             except BaseException as exc:
                 _emit(
                     proto_out,
@@ -268,6 +291,10 @@ def main() -> int:
                     "ok": True,
                     "rows": int(len(ns["df"])),
                     "columns": int(ns["df"].shape[1]),
+                    "tables": {
+                        name: [int(len(frame)), int(frame.shape[1])]
+                        for name, frame in ns["tables"].items()
+                    },
                 },
             )
 
