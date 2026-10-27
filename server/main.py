@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import re
 import shutil
@@ -23,12 +24,17 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from fastapi import FastAPI, File, HTTPException, UploadFile          # noqa: E402
-from fastapi.concurrency import run_in_threadpool                     # noqa: E402
-from fastapi.responses import FileResponse, StreamingResponse         # noqa: E402
+from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile  # noqa: E402
+from fastapi.concurrency import iterate_in_threadpool, run_in_threadpool  # noqa: E402
+from fastapi.responses import (                                       # noqa: E402
+    FileResponse,
+    JSONResponse,
+    StreamingResponse,
+)
 from pydantic import BaseModel, Field                                 # noqa: E402
 
 from app.agent import DataAnalystAgent                                # noqa: E402
+from app.auth import LoginLimiter, issue, verify                      # noqa: E402
 from app.charts import resolve_chart                                  # noqa: E402
 from app.chat import (                                                # noqa: E402
     CHAT_SYSTEM_PROMPT,
@@ -39,7 +45,12 @@ from app.chat import (                                                # noqa: E4
     build_messages,
     collapse_repetition,
 )
-from app.config import settings                                       # noqa: E402
+from app.config import (                                             # noqa: E402
+    apply_provider,
+    load_settings,
+    providers_path,
+    settings,
+)
 from app.memory import (                                              # noqa: E402
     MAX_MEMORY_CHARS,
     MemoryStore,
@@ -55,9 +66,15 @@ from app.loaders import (                                             # noqa: E4
     TABULAR_SUFFIXES,
 )
 from app.profile import build_tables_profile                         # noqa: E402
+from app.video import (                                              # noqa: E402
+    VIDEO_SUFFIXES,
+    VideoError,
+    extract_frames,
+)
 from app.vision import MAX_IMAGE_BYTES                               # noqa: E402
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024      # 10 MB，单个文件
+MAX_VIDEO_BYTES = 100 * 1024 * 1024      # 100 MB，视频
 MAX_UPLOAD_FILES = 10
 MAX_QUESTION_CHARS = 500
 MAX_CHAT_CHARS = 4000
@@ -68,10 +85,33 @@ _UPLOAD_DIR = settings.runs_dir / "datasets"
 _ASK_DIR = settings.runs_dir / "asks"
 _CHAT_DIR = settings.runs_dir / "chat"
 _MEMORY_FILE = settings.runs_dir / "memory" / "memory.json"
+_PROVIDERS_FILE = providers_path()
 _STATIC = Path(__file__).resolve().parent / "static"
 _ID_RE = re.compile(r"^[0-9a-f]{32}$")
+_FRAME_RE = re.compile(r"^frame_\d{2}\.jpg$")
 
-app = FastAPI(title="AI 数据分析 Agent", version="0.1.0")
+app = FastAPI(title="小x数据分析助手", version="0.1.0")
+
+SESSION_COOKIE = "ada_session"
+_PUBLIC_API = {"/api/login", "/api/health"}
+_login_limiter = LoginLimiter(max_failures=8, window=300)
+
+
+def _current_user(request: Request) -> str | None:
+    token = request.cookies.get(SESSION_COOKIE)
+    if not token:
+        return None
+    return verify(token, settings.session_secret)
+
+
+@app.middleware("http")
+async def require_login(request: Request, call_next):
+    """除登录和健康检查外，所有 /api/* 都要求已登录。"""
+    path = request.url.path
+    if path.startswith("/api/") and path not in _PUBLIC_API:
+        if _current_user(request) is None:
+            return JSONResponse(status_code=401, content={"detail": "请先登录"})
+    return await call_next(request)
 
 
 # ---------------------------------------------------------------------------
@@ -97,7 +137,8 @@ def _data_files(directory: Path) -> list[Path]:
         for path in directory.iterdir()
         if path.is_file()
         and path.stem.startswith("data")
-        and path.suffix.lower() in (TABULAR_SUFFIXES | IMAGE_SUFFIXES)
+        and path.suffix.lower()
+        in (TABULAR_SUFFIXES | IMAGE_SUFFIXES | VIDEO_SUFFIXES)
     ]
     if not files:
         raise HTTPException(status_code=404, detail="找不到该数据集")
@@ -199,6 +240,57 @@ def _system_prompt() -> str:
 # ---------------------------------------------------------------------------
 # 路由
 # ---------------------------------------------------------------------------
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
+
+
+@app.post("/api/login")
+def login(request: LoginRequest, response: Response, http_request: Request) -> dict:
+    client_key = http_request.client.host if http_request.client else "unknown"
+    retry = _login_limiter.retry_after(client_key)
+    if retry:
+        raise HTTPException(
+            status_code=429,
+            detail=f"登录失败次数过多，请 {retry} 秒后再试",
+            headers={"Retry-After": str(retry)},
+        )
+
+    # compare_digest 对含非 ASCII 字符的 str 会抛 TypeError（中文用户名 → 500）。
+    # 统一编码成 bytes 再比较。
+    user_ok = hmac.compare_digest(
+        request.username.encode("utf-8"), settings.app_username.encode("utf-8")
+    )
+    pass_ok = hmac.compare_digest(
+        request.password.encode("utf-8"), settings.app_password.encode("utf-8")
+    )
+    if not (user_ok and pass_ok):
+        _login_limiter.record_failure(client_key)
+        raise HTTPException(status_code=401, detail="用户名或密码不正确")
+    _login_limiter.reset(client_key)
+    token = issue(settings.app_username, settings.session_secret, settings.session_ttl)
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=settings.session_ttl,
+        httponly=True,
+        samesite="lax",
+        path="/",
+    )
+    return {"username": settings.app_username}
+
+
+@app.post("/api/logout")
+def logout(response: Response) -> dict:
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    return {"ok": True}
+
+
+@app.get("/api/me")
+def me(request: Request) -> dict:
+    return {"username": _current_user(request)}
+
+
 @app.get("/api/health")
 def health() -> dict:
     # 只报告"有没有配置"，绝不返回密钥本身
@@ -212,12 +304,142 @@ def health() -> dict:
     }
 
 
+def _read_providers() -> dict:
+    try:
+        data = json.loads(_PROVIDERS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"active": "", "providers": []}
+    if not isinstance(data, dict):
+        return {"active": "", "providers": []}
+    providers = data.get("providers")
+    if not isinstance(providers, list):
+        providers = []
+    return {
+        "active": str(data.get("active") or ""),
+        "providers": [item for item in providers if isinstance(item, dict)],
+    }
+
+
+def _public_provider(provider: dict) -> dict:
+    return {
+        "id": str(provider.get("id") or ""),
+        "name": str(provider.get("name") or ""),
+        "base_url": str(provider.get("base_url") or ""),
+        "model": str(provider.get("model") or ""),
+        "vision_base_url": str(provider.get("vision_base_url") or ""),
+        "vision_model": str(provider.get("vision_model") or ""),
+        "has_api_key": bool(str(provider.get("api_key") or "").strip()),
+        "has_vision_key": bool(str(provider.get("vision_api_key") or "").strip()),
+    }
+
+
+def _providers_response(data: dict) -> dict:
+    active = str(data.get("active") or "")
+    providers = [_public_provider(item) for item in data.get("providers", [])]
+    current = next((item for item in providers if item["id"] == active), None)
+    return {"active": active, "current": current, "providers": providers}
+
+
+class ProviderRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    base_url: str = Field(min_length=1, max_length=300)
+    api_key: str = Field(default="", max_length=400)
+    model: str = Field(min_length=1, max_length=100)
+    vision_base_url: str = Field(default="", max_length=300)
+    vision_model: str = Field(default="", max_length=100)
+    vision_api_key: str = Field(default="", max_length=400)
+
+
+def _write_providers(data: dict) -> None:
+    _PROVIDERS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    _PROVIDERS_FILE.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+@app.get("/api/providers")
+def list_providers() -> dict:
+    return _providers_response(_read_providers())
+
+
+@app.post("/api/providers", status_code=201)
+def create_provider(request: ProviderRequest) -> dict:
+    global settings
+    data = _read_providers()
+    provider = request.model_dump()
+    provider["id"] = uuid.uuid4().hex
+    data["providers"].append(provider)
+    # 第一个供应商直接启用：否则用户保存后界面毫无变化，还得再点一次「启用」。
+    activate = not str(data.get("active") or "")
+    if activate:
+        data["active"] = provider["id"]
+        apply_provider(provider)
+        settings = load_settings()
+    _write_providers(data)
+    return _providers_response(data)
+
+
+@app.put("/api/providers/{provider_id}")
+def update_provider(provider_id: str, request: ProviderRequest) -> dict:
+    global settings
+    data = _read_providers()
+    for index, provider in enumerate(data["providers"]):
+        if provider.get("id") != provider_id:
+            continue
+        updated = request.model_dump()
+        if not updated["api_key"]:
+            updated["api_key"] = str(provider.get("api_key") or "")
+        if not updated["vision_api_key"]:
+            updated["vision_api_key"] = str(provider.get("vision_api_key") or "")
+        updated["id"] = provider_id
+        data["providers"][index] = updated
+        _write_providers(data)
+        if data.get("active") == provider_id:
+            apply_provider(updated)
+            settings = load_settings()
+        return _providers_response(data)
+    raise HTTPException(status_code=404, detail="找不到该供应商")
+
+
+@app.delete("/api/providers/{provider_id}")
+def delete_provider(provider_id: str) -> dict:
+    global settings
+    data = _read_providers()
+    before = len(data["providers"])
+    data["providers"] = [
+        item for item in data["providers"] if item.get("id") != provider_id
+    ]
+    if len(data["providers"]) == before:
+        raise HTTPException(status_code=404, detail="找不到该供应商")
+    if data.get("active") == provider_id:
+        data["active"] = ""
+        # 回到 .env 基线，否则删掉的供应商还占着环境变量继续被调用。
+        apply_provider(None)
+        settings = load_settings()
+    _write_providers(data)
+    return _providers_response(data)
+
+
+@app.post("/api/providers/{provider_id}/activate")
+def activate_provider(provider_id: str) -> dict:
+    global settings
+    data = _read_providers()
+    for provider in data["providers"]:
+        if provider.get("id") == provider_id:
+            data["active"] = provider_id
+            _write_providers(data)
+            apply_provider(provider)
+            settings = load_settings()
+            return _providers_response(data)
+    raise HTTPException(status_code=404, detail="找不到该供应商")
+
+
 @app.post("/api/upload")
 async def upload(
     files: list[UploadFile] | None = File(default=None),
     file: UploadFile | None = File(default=None),
 ) -> dict:
-    """上传一个或多个表格文件；图片只能单张上传。"""
+    """上传表格、图片或视频；图片和视频只能单张上传。"""
     uploads = [item for item in (files or []) if item is not None]
     if file is not None:
         uploads.append(file)
@@ -228,20 +450,27 @@ async def upload(
             status_code=400, detail=f"一次最多上传 {MAX_UPLOAD_FILES} 个文件"
         )
 
-    prepared: list[tuple[str, str, bool, bytes]] = []
+    prepared: list[tuple[str, str, bool, bool, bytes]] = []
     for item in uploads:
         filename = Path(item.filename or "").name
         suffix = Path(filename).suffix.lower()
         image = suffix in IMAGE_SUFFIXES
-        if suffix not in TABULAR_SUFFIXES and not image:
+        video = suffix in VIDEO_SUFFIXES
+        if suffix not in TABULAR_SUFFIXES and not image and not video:
             raise HTTPException(
                 status_code=400,
                 detail=(
                     f"不支持 {suffix or '无扩展名'} 文件；"
-                    f"支持：图片（PNG / JPG / WEBP / BMP）、{describe_formats()}"
+                    "支持：图片（PNG / JPG / WEBP / BMP）、"
+                    "视频（MP4 / MOV / M4V / AVI / MKV / WEBM）、"
+                    f"{describe_formats()}"
                 ),
             )
-        limit = MAX_IMAGE_BYTES if image else MAX_UPLOAD_BYTES
+        limit = (
+            MAX_VIDEO_BYTES if video
+            else MAX_IMAGE_BYTES if image
+            else MAX_UPLOAD_BYTES
+        )
         payload = await item.read(limit + 1)
         if len(payload) > limit:
             raise HTTPException(
@@ -250,11 +479,11 @@ async def upload(
             )
         if not payload:
             raise HTTPException(status_code=400, detail=f"{filename} 是空的")
-        prepared.append((filename, suffix, image, payload))
+        prepared.append((filename, suffix, image, video, payload))
 
-    if any(entry[2] for entry in prepared) and len(prepared) > 1:
+    if any(entry[2] or entry[3] for entry in prepared) and len(prepared) > 1:
         raise HTTPException(
-            status_code=400, detail="图片只能单张上传；表格可以多个一起传"
+            status_code=400, detail="图片和视频只能单张上传；表格可以多个一起传"
         )
 
     dataset_id = uuid.uuid4().hex
@@ -264,7 +493,9 @@ async def upload(
     files_meta: list[dict] = []
     table_sources: list[tuple[str, Path]] = []
     try:
-        for index, (filename, suffix, image, payload) in enumerate(prepared, start=1):
+        for index, (filename, suffix, image, video, payload) in enumerate(
+            prepared, start=1
+        ):
             stored = f"data_{index:02d}{suffix}"
             target = directory / stored
             target.write_bytes(payload)
@@ -277,10 +508,14 @@ async def upload(
                     "name": Path(filename).stem or "table",
                     "filename": filename,
                     "stored": stored,
-                    "format": "图片" if image else format_name(target),
+                    "format": (
+                        "图片" if image
+                        else "视频" if video
+                        else format_name(target)
+                    ),
                 }
             )
-            if not image:
+            if not image and not video:
                 table_sources.append((Path(filename).stem or "table", target))
     except HTTPException:
         shutil.rmtree(directory, ignore_errors=True)
@@ -289,7 +524,36 @@ async def upload(
         shutil.rmtree(directory, ignore_errors=True)
         raise HTTPException(status_code=500, detail=f"文件保存失败：{exc}") from exc
 
-    if len(prepared) == 1 and prepared[0][2]:
+    is_video = len(prepared) == 1 and prepared[0][3]
+    if is_video:
+        # 视频本身没法直接给模型看，先在本机抽成若干帧
+        source = directory / files_meta[0]["stored"]
+        try:
+            frames, duration = await run_in_threadpool(
+                extract_frames, source, directory / "frames"
+            )
+        except (VideoError, OSError) as exc:
+            shutil.rmtree(directory, ignore_errors=True)
+            raise HTTPException(
+                status_code=400, detail=f"无法处理视频：{exc}"
+            ) from exc
+        meta = {
+            "filename": prepared[0][0],
+            "files": files_meta,
+            "format": "视频",
+            "kind": "video",
+            "table_count": 0,
+            "rows": 0,
+            "columns": [],
+            "tables": [],
+            "frame_count": len(frames),
+            "duration": round(duration, 1),
+            "frames": [f"frames/{path.name}" for path in frames],
+            "profile": (
+                f"（视频 {duration:.1f} 秒，已抽取 {len(frames)} 帧交给视觉模型）"
+            ),
+        }
+    elif len(prepared) == 1 and prepared[0][2]:
         meta = {
             "filename": prepared[0][0],
             "files": files_meta,
@@ -303,7 +567,8 @@ async def upload(
         }
     else:
         try:
-            tables = load_tables(table_sources)
+            # pandas 解析可能很慢，放到线程池，避免整站被一个大文件卡住。
+            tables = await run_in_threadpool(load_tables, table_sources)
         except Exception as exc:
             shutil.rmtree(directory, ignore_errors=True)
             raise HTTPException(
@@ -356,6 +621,11 @@ class AskRequest(BaseModel):
 async def ask(request: AskRequest) -> dict:
     directory = _dataset_dir(request.dataset_id)
     kind = _read_meta(directory).get("kind", "table")
+    if kind == "video":
+        raise HTTPException(
+            status_code=400,
+            detail="视频请在「对话」页提问：系统会先抽帧，再交给视觉模型。",
+        )
     is_image = kind == "image"
     data = _data_file(directory) if is_image else _dataset_sources(directory)
 
@@ -403,8 +673,12 @@ class ChatRequest(BaseModel):
 
 
 @app.post("/api/chat")
-def chat(request: ChatRequest):
+def chat(request: ChatRequest, http_request: Request):
     """统一入口：有表格走 Agent，其他走对话模型，结果以 SSE 流式返回。"""
+    question = request.message.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="消息不能为空")
+
     if not (settings.has_api_key or settings.has_vision_key):
         raise HTTPException(
             status_code=503,
@@ -412,8 +686,6 @@ def chat(request: ChatRequest):
         )
 
     store = ConversationStore(_CHAT_DIR)
-    conversation_id = store.create(request.conversation_id)
-    history = store.load(conversation_id)
 
     dataset_dir = None
     data = None
@@ -422,11 +694,12 @@ def chat(request: ChatRequest):
         dataset_dir = _dataset_dir(request.dataset_id)
         meta = _read_meta(dataset_dir)
         kind = meta.get("kind", "table")
-        data = (
-            _data_file(dataset_dir)
-            if kind == "image"
-            else _dataset_sources(dataset_dir)
-        )
+        if kind == "image":
+            data = _data_file(dataset_dir)
+        elif kind == "video":
+            data = None      # 视频用抽出来的帧，不需要读文件
+        else:
+            data = _dataset_sources(dataset_dir)
     kind = meta.get("kind", "table")
     use_analysis = dataset_dir is not None and (
         kind == "table" or (kind == "image" and request.analyze_image)
@@ -442,8 +715,19 @@ def chat(request: ChatRequest):
             status_code=503,
             detail="图片需要视觉模型：请在 .env 里配置 VISION_API_KEY。",
         )
+    if kind == "video" and not settings.has_vision_key:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "视频需要视觉模型：请在 .env 里配置 VISION_API_KEY。"
+                "默认接口是智谱 GLM-4.6V-Flash（免费）。"
+            ),
+        )
 
-    question = request.message.strip()
+    # 会话在参数校验都通过之后才创建，避免 404/400 请求留下一堆空会话目录。
+    conversation_id = store.create(request.conversation_id)
+    history = store.load(conversation_id)
+
     user_message: dict = {"role": "user", "text": question}
     if dataset_dir is not None:
         user_message["dataset"] = {
@@ -458,6 +742,27 @@ def chat(request: ChatRequest):
             except (OSError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=f"图片读取失败：{exc}") from exc
             user_message["images"] = [name]
+        elif kind == "video":
+            # 把抽好的帧复制进会话目录：数据集后来被清理也不会丢图
+            frames_dir = dataset_dir / "frames"
+            names = []
+            try:
+                for rel in meta.get("frames") or []:
+                    path = frames_dir / Path(str(rel)).name
+                    names.append(
+                        store.add_image(
+                            conversation_id, path.read_bytes(), path.suffix.lower()
+                        )
+                    )
+            except (OSError, ValueError) as exc:
+                raise HTTPException(
+                    status_code=400, detail=f"视频帧读取失败：{exc}"
+                ) from exc
+            if not names:
+                raise HTTPException(
+                    status_code=400, detail="这个视频没有可用的画面，请重新上传。"
+                )
+            user_message["images"] = names
     store.append(conversation_id, user_message)
 
     route = "analysis" if use_analysis else "chat"
@@ -469,10 +774,14 @@ def chat(request: ChatRequest):
     # 用户明确说"记住……"时，不依赖模型也先落库。
     # 带表格时这句话通常是在说明分析口径，不是长期偏好，所以只限普通对话。
     explicit = None if use_analysis else explicit_memory(question)
+    explicit_remembered = False
     if explicit:
-        _memory_store().add(explicit)
+        record = _memory_store().add(explicit)
+        # add() 返回 None 可能是重复（其实已经记住了），也可能是被敏感词拒绝。
+        # 只有确认真的在库里，才告诉用户「已记住」。
+        explicit_remembered = record is not None or _memory_store().has(explicit)
 
-    def generate():
+    async def generate():
         yield _sse(
             "meta",
             {
@@ -492,11 +801,15 @@ def chat(request: ChatRequest):
             agent = DataAnalystAgent()
             try:
                 runner = agent.ask_image if kind == "image" else agent.ask
-                result = runner(
-                    _contextual_question(question, history), data, run_dir
+                result = await run_in_threadpool(
+                    runner, _contextual_question(question, history), data, run_dir
                 )
             except Exception as exc:  # 不把内部堆栈直接甩给前端
                 yield _sse("error", {"detail": f"Agent 执行失败：{exc}"})
+                return
+
+            if await http_request.is_disconnected():
+                # 用户点了「停止」：结果不再落库，避免和新一轮对话交错。
                 return
 
             payload = result.to_dict()
@@ -526,9 +839,13 @@ def chat(request: ChatRequest):
                 image_dir=store.root / conversation_id / "images",
             )
             parts: list[str] = []
-            for delta in ChatClient(settings).stream(messages):
+            async for delta in iterate_in_threadpool(
+                ChatClient(settings).stream(messages)
+            ):
                 parts.append(delta)
                 yield _sse("delta", {"text": delta})
+                if await http_request.is_disconnected():
+                    return  # 停止后不再保存半截回答
         except ChatError as exc:
             yield _sse("error", {"detail": str(exc)})
             return
@@ -543,7 +860,7 @@ def chat(request: ChatRequest):
             # 否则同一条偏好会被存成两种说法。
             facts = []
 
-        remembered = [explicit] if explicit else []
+        remembered = [explicit] if explicit_remembered else []
         for fact in facts:
             record = _memory_store().add(fact)
             if record:
@@ -558,6 +875,8 @@ def chat(request: ChatRequest):
         done: dict = {"text": answer_text}
         if remembered:
             done["remembered"] = remembered
+        elif explicit and not explicit_remembered:
+            done["memory_rejected"] = True
         yield _sse("done", done)
         return
 
@@ -571,6 +890,60 @@ def chat(request: ChatRequest):
             "Connection": "keep-alive",
         },
     )
+
+
+@app.get("/api/conversations")
+def list_conversations() -> dict:
+    """按最近更新时间列出历史会话，标题取第一条用户消息。
+
+    会话目录里就是 ``messages.json``，数量有上限（默认 50 个），
+    直接读文件就够了，不需要额外的索引。
+    """
+    items = []
+    if _CHAT_DIR.is_dir():
+        for directory in _CHAT_DIR.iterdir():
+            if not directory.is_dir() or not _ID_RE.match(directory.name):
+                continue
+            messages_file = directory / "messages.json"
+            try:
+                messages = json.loads(messages_file.read_text(encoding="utf-8"))
+                updated = messages_file.stat().st_mtime
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(messages, list) or not messages:
+                continue
+            title = ""
+            for message in messages:
+                if message.get("role") != "user":
+                    continue
+                title = str(message.get("text") or "").strip()
+                if not title:
+                    title = str(
+                        (message.get("dataset") or {}).get("filename") or ""
+                    ).strip()
+                if title:
+                    break
+            items.append(
+                {
+                    "id": directory.name,
+                    "title": title[:40] or "新对话",
+                    "updated": int(updated * 1000),
+                    "message_count": len(messages),
+                }
+            )
+    items.sort(key=lambda item: item["updated"], reverse=True)
+    return {"conversations": items[:KEEP_CONVERSATIONS]}
+
+
+@app.delete("/api/chat/{conversation_id}")
+def delete_chat(conversation_id: str) -> dict:
+    if not _ID_RE.match(conversation_id):
+        raise HTTPException(status_code=404, detail="找不到该会话")
+    directory = _CHAT_DIR / conversation_id
+    if not directory.is_dir():
+        raise HTTPException(status_code=404, detail="找不到该会话")
+    shutil.rmtree(directory, ignore_errors=True)
+    return {"ok": True}
 
 
 @app.get("/api/chat/{conversation_id}")
@@ -594,6 +967,33 @@ def chat_image(conversation_id: str, name: str) -> FileResponse:
     except ConversationNotFound as exc:
         raise HTTPException(status_code=404, detail="找不到该图片") from exc
     return FileResponse(path, media_type=store.image_mime(name))
+
+
+@app.get("/api/datasets/{dataset_id}/frames/{name}")
+def dataset_frame(dataset_id: str, name: str) -> FileResponse:
+    """视频抽出来的帧，给前端做缩略图预览。"""
+    directory = _dataset_dir(dataset_id)
+    if not _FRAME_RE.match(name):
+        raise HTTPException(status_code=404, detail="找不到该画面")
+    path = directory / "frames" / name
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="找不到该画面")
+    return FileResponse(path, media_type="image/jpeg")
+
+
+@app.delete("/api/datasets/{dataset_id}")
+def delete_dataset(dataset_id: str) -> dict:
+    """删除上传目录（原始文件、视频帧、meta 一起清掉）。
+
+    历史会话里已经保存的分析结果和图片副本不受影响；之后再追问这个数据集会 404。
+    """
+    if not _ID_RE.match(dataset_id):
+        raise HTTPException(status_code=404, detail="找不到该数据集")
+    directory = _UPLOAD_DIR / dataset_id
+    if not directory.is_dir() or directory.parent != _UPLOAD_DIR:
+        raise HTTPException(status_code=404, detail="找不到该数据集")
+    shutil.rmtree(directory, ignore_errors=True)
+    return {"ok": True}
 
 
 class MemoryRequest(BaseModel):

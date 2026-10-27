@@ -15,17 +15,23 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import uuid
 from pathlib import Path
 
 from .config import Settings, load_settings
 from .vision import RETRYABLE, VisionError, image_data_uri
 
+# 读改写都是「读整份 JSON → 追加一条 → 整份写回」；两个请求同时进来时
+# 后写的那份会覆盖前一份，丢掉消息。进程内串行化就够了（单 uvicorn worker）。
+_STORE_LOCK = threading.Lock()
+
 MAX_HISTORY_MESSAGES = 16
-MAX_HISTORY_IMAGES = 4
+# 视频会一次抽 8 帧，上限要跟它对齐，否则只有最后 4 帧能送到视觉模型
+MAX_HISTORY_IMAGES = 8
 MAX_STORED_TEXT = 8000
 
-CHAT_SYSTEM_PROMPT = """你是「数据分析 Agent」的对话模式，一个可靠的中文助手。
+CHAT_SYSTEM_PROMPT = """你是「小x数据分析助手」的对话模式，一个可靠的中文助手。
 
 ## 回答方式
 - 默认用中文；用户用其他语言时跟着切换。
@@ -249,6 +255,20 @@ def build_messages(
                 except (OSError, VisionError):
                     # 文件被清理掉了就跳过，不要让整段对话失败
                     continue
+            if (
+                len(images) > 1
+                and (message.get("dataset") or {}).get("kind") == "video"
+            ):
+                # 告诉模型这是一段视频，不是几张互不相关的图片
+                content.append(
+                    {
+                        "type": "text",
+                        "text": (
+                            f"以上是按时间顺序从同一个视频里均匀抽取的 "
+                            f"{len(images)} 帧画面。"
+                        ),
+                    }
+                )
             messages.append({"role": "user", "content": content})
         else:
             messages.append({"role": role, "content": text})
@@ -280,12 +300,13 @@ class ConversationStore:
         self.root = Path(root)
 
     def create(self, conversation_id: str | None = None) -> str:
-        if conversation_id and self.exists(conversation_id):
-            return conversation_id
-        cid = conversation_id if self._valid(conversation_id) else uuid.uuid4().hex
-        (self.root / cid / "images").mkdir(parents=True, exist_ok=True)
-        self._write(cid, [])
-        return cid
+        with _STORE_LOCK:
+            if conversation_id and self.exists(conversation_id):
+                return conversation_id
+            cid = conversation_id if self._valid(conversation_id) else uuid.uuid4().hex
+            (self.root / cid / "images").mkdir(parents=True, exist_ok=True)
+            self._write(cid, [])
+            return cid
 
     def exists(self, conversation_id: str) -> bool:
         return self._valid(conversation_id) and (
@@ -306,9 +327,10 @@ class ConversationStore:
         return data if isinstance(data, list) else []
 
     def append(self, conversation_id: str, message: dict) -> None:
-        messages = self.load(conversation_id)
-        messages.append(message)
-        self._write(conversation_id, messages)
+        with _STORE_LOCK:
+            messages = self.load(conversation_id)
+            messages.append(message)
+            self._write(conversation_id, messages)
 
     def add_image(self, conversation_id: str, data: bytes, suffix: str) -> str:
         suffix = suffix.lower()

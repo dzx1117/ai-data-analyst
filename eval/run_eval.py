@@ -104,14 +104,22 @@ def run_agent_question(agent: DataAnalystAgent, question: dict, data_path: Path,
     }
 
 
-def run_baseline_question(kind: str, llm, profile: str, question: dict, data_path: Path) -> dict:
+def run_baseline_question(
+    kind: str,
+    llm,
+    profile: str,
+    question: dict,
+    data_path: Path,
+    timeout: float = 20.0,
+) -> dict:
     started = time.perf_counter()
     try:
         if kind == "direct":
             answer, tokens, exec_errors = run_direct(llm, profile, question["question"])
         else:
+            # 和 Agent 用同一个执行超时，否则基线会靠"跑更久"占便宜
             answer, tokens, exec_errors = run_single_shot(
-                llm, profile, question["question"], data_path
+                llm, profile, question["question"], data_path, timeout=timeout
             )
         error_kind = "none" if answer else "no_answer"
     except Exception as exc:
@@ -325,7 +333,9 @@ def main() -> int:
             # 每题一个 agent 实例（内含独立沙箱），互不影响
             agent = DataAnalystAgent(llm, settings)
             return run_agent_question(agent, question, args.dataset, max_steps)
-        return run_baseline_question(args.baseline, llm, profile, question, args.dataset)
+        return run_baseline_question(
+            args.baseline, llm, profile, question, args.dataset, settings.exec_timeout
+        )
 
     with ThreadPoolExecutor(max_workers=max(1, args.concurrency)) as pool:
         futures = {pool.submit(work, q): q for q in questions}

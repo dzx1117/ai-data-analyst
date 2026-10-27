@@ -4,13 +4,38 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
-<title>AI 数据分析 Agent</title>
+<title>小x数据分析助手</title>
 <style>
   :root{
-    --bg:#f6f7f9; --card:#fff; --ink:#1f2328; --muted:#6b7280;
-    --line:#e5e7eb; --accent:#1d4ed8; --accent-soft:#e8efff;
-    --ok:#0f7b4f; --ok-soft:#e7f6ee; --err:#b42318; --err-soft:#fdeceb;
-    --code-bg:#0f172a; --code-ink:#e2e8f0;
+    --bg:#0e1116; --card:#171b22; --ink:#e6e8eb; --muted:#9aa4b2;
+    --line:#2a3038; --line-strong:#3b4a63; --accent:#4d6bfe; --accent-soft:#1e2a4a;
+    --ok:#3ddc97; --ok-soft:#12301f; --err:#ff6b6b; --err-soft:#3a1a1a;
+    --code-bg:#0b0e13; --code-ink:#dbe4f0;
+    --navy:#11151c; --green:#3ddc97; --page:#0e1116;
+    --elev:#1a1f27; --elev-2:#232933; --hover:#1d232c; --input-bg:#0f1319;
+    --composer-bg:#171b22; --attach-bg:#20252e; --attach-hover:#2a3140;
+    --active-bg:#1c2433; --active-ink:#8fa6ff; --placeholder:#5b6472;
+    --banner:#1e293b; --banner-line:#2a3546; --banner-ink:#ffffff; --banner-sub:#94a3b8;
+    --ok-line:#1f4d38; --err-line:#5a2a2a; --err-bubble:#f5c9c5;
+    --img-line:rgba(255,255,255,.35); --img-line-soft:rgba(255,255,255,.25);
+    --avatar-bg:#25304a; --avatar-ink:#9db1ff;
+    color-scheme: dark;
+  }
+  /* 浅色主题：白天使用。所有颜色都走变量，切换时不用重绘 */
+  html[data-theme="light"]{
+    --bg:#f5f6f8; --card:#ffffff; --ink:#1b2027; --muted:#5f6b7a;
+    --line:#e2e6ec; --line-strong:#c9d0da; --accent:#4d6bfe; --accent-soft:#e8edff;
+    --ok:#0f9f6e; --ok-soft:#e9f8f1; --err:#d43f35; --err-soft:#fdecea;
+    --code-bg:#f2f4f7; --code-ink:#2b3440;
+    --navy:#ffffff; --green:#0f9f6e; --page:#f5f6f8;
+    --elev:#f1f3f6; --elev-2:#e7ebf0; --hover:#f0f2f6; --input-bg:#ffffff;
+    --composer-bg:#ffffff; --attach-bg:#eef1f5; --attach-hover:#e3e7ed;
+    --active-bg:#e8edff; --active-ink:#3451d1; --placeholder:#8a94a3;
+    --banner:#eef2ff; --banner-line:#d9e1ff; --banner-ink:#18213a; --banner-sub:#4d5c74;
+    --ok-line:#bfe8d6; --err-line:#f0c3bd; --err-bubble:#f3c6c1;
+    --img-line:rgba(0,0,0,.14); --img-line-soft:rgba(0,0,0,.10);
+    --avatar-bg:#e0e7ff; --avatar-ink:#3451d1;
+    color-scheme: light;
   }
   *{box-sizing:border-box}
   [hidden]{display:none !important}
@@ -19,46 +44,223 @@
     margin:0; background:var(--bg); color:var(--ink);
     font:15px/1.65 "Microsoft YaHei","PingFang SC",system-ui,-apple-system,sans-serif;
   }
-  .app{max-width:920px; height:100%; margin:0 auto; display:flex; flex-direction:column; padding:0 18px 116px}
-  header{
-    display:flex; align-items:center; gap:12px; padding:16px 2px 12px;
-    border-bottom:1px solid var(--line);
+  .shell{display:flex; height:100vh; overflow:hidden; background:var(--bg)}
+  .sidebar{
+    width:248px; flex:none; background:var(--navy); border-right:1px solid var(--line);
+    display:flex; flex-direction:column;
   }
-  header h1{font-size:19px; margin:0; letter-spacing:.3px}
-  .badge{
-    padding:2px 9px; border-radius:999px; font-size:12px;
-    background:var(--accent-soft); color:var(--accent);
-    font-family:ui-monospace,Consolas,monospace;
+  .brand{display:flex; align-items:center; gap:9px; padding:16px 16px 10px; font-weight:600; font-size:14px}
+  .brand-mark{
+    width:28px; height:28px; border-radius:8px; background:var(--accent); color:#fff;
+    display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:700;
   }
-  .spacer{flex:1}
+  .brand b{color:var(--muted); font-size:11px; letter-spacing:1.2px}
+  .brand-clock{
+    margin-left:2px; font:10.5px/1.5 ui-monospace,Consolas,monospace; color:var(--muted);
+    font-variant-numeric:tabular-nums; letter-spacing:.2px; white-space:nowrap;
+  }
+  .new-chat{
+    margin:6px 12px 12px; padding:9px 12px; border:1px solid var(--line); border-radius:9px;
+    background:var(--elev); color:var(--ink); font-size:13.5px; text-align:left; cursor:pointer;
+  }
+  .new-chat:hover{background:var(--elev-2)}
+  .menu{flex:1; overflow-y:auto; padding:4px 10px 8px; display:flex; flex-direction:column; gap:2px}
+  .menu-item{
+    display:flex; align-items:center; gap:9px; width:100%; text-align:left;
+    border:0; background:none; color:var(--muted); font-size:13px;
+    padding:8px 10px; border-radius:7px; cursor:pointer;
+  }
+  .menu-item:hover{background:var(--elev); color:var(--ink)}
+  .menu-item.active{background:var(--active-bg); color:var(--active-ink)}
+  .ico{width:16px; text-align:center; font-size:13px; opacity:.9; flex:none}
+  .menu-sep{height:1px; background:var(--line); margin:7px 8px}
+  .menu-bottom{padding:6px 10px 4px; border-top:1px solid var(--line)}
+  .history-toggle{
+    display:flex; align-items:center; justify-content:space-between; gap:8px;
+    width:calc(100% - 24px); margin:0 12px 6px; padding:5px 9px;
+    border:0; border-radius:7px; background:none; color:var(--muted);
+    font-size:12px; cursor:pointer;
+  }
+  .history-toggle:hover{background:var(--elev); color:var(--ink)}
+  .history-toggle .caret{font-size:9px; transition:transform .15s}
+  .history-toggle[aria-expanded=true] .caret{transform:rotate(180deg)}
+  .conv-list{
+    display:flex; flex-direction:column; gap:2px;
+    margin:0 10px 8px; max-height:220px; overflow-y:auto;
+    scrollbar-width:none; -ms-overflow-style:none;
+  }
+  .conv-list::-webkit-scrollbar{width:0; height:0}
+  .conv-item{
+    display:flex; align-items:center; gap:6px; width:100%;
+    padding:7px 8px; border-radius:7px; color:var(--muted);
+    font-size:12.5px; cursor:pointer;
+  }
+  .conv-item:hover{background:var(--elev); color:var(--ink)}
+  .conv-item.active{background:var(--active-bg); color:var(--ink)}
+  .conv-item .title{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .conv-item .when{flex:none; font-size:10.5px; opacity:.65}
+  .conv-item .del{
+    flex:none; border:0; background:none; color:var(--muted); font-size:13px;
+    line-height:1; padding:0 2px; cursor:pointer; opacity:0;
+  }
+  .conv-item:hover .del,.conv-item.active .del{opacity:.7}
+  .conv-item .del:hover{color:var(--err); opacity:1}
+  .conv-empty{color:var(--placeholder); font-size:12px; padding:8px 10px}
+  .model-pill{
+    margin:0 16px 10px; padding:5px 10px; max-width:calc(100% - 32px); align-self:flex-start;
+    display:flex; align-items:center; gap:6px; border:1px solid transparent; border-radius:999px;
+    background:var(--elev); color:var(--ink); font:11.5px/1.4 ui-monospace,Consolas,monospace;
+    cursor:pointer; overflow:hidden; white-space:nowrap;
+  }
+  .model-pill:hover{border-color:var(--line)}
+  .model-pill-name{overflow:hidden; text-overflow:ellipsis}
+  .model-pill-tag{color:var(--muted); font-size:11px; flex:none}
+  .sidebar-foot{
+    padding:12px 16px; border-top:1px solid var(--line); color:var(--muted);
+    font-size:12.5px; display:flex; align-items:center; gap:8px;
+  }
+  .avatar{
+    width:24px; height:24px; border-radius:50%; background:var(--avatar-bg); color:var(--avatar-ink);
+    display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:600; flex:none;
+  }
+  .chat{flex:1; min-width:0; display:flex; flex-direction:column; min-height:0; background:var(--bg)}
   .ghost{
-    background:#fff; color:var(--muted); border:1px solid var(--line);
-    border-radius:8px; padding:7px 13px; font-size:13px; cursor:pointer;
+    background:var(--elev); color:var(--muted); border:1px solid var(--line);
+    border-radius:8px; padding:6px 12px; font-size:12.5px; cursor:pointer;
   }
-  .ghost:hover{border-color:var(--accent); color:var(--accent)}
+  .ghost:hover{border-color:var(--accent); color:var(--ink)}
 
-  #messages{flex:1; overflow-y:auto; padding:18px 2px 8px; display:flex; flex-direction:column; gap:18px}
-  #welcome{margin:auto; text-align:center; color:var(--muted); max-width:560px}
-  #welcome h2{font-size:20px; color:var(--ink); margin:0 0 8px}
-  #welcome p{margin:0 0 18px; font-size:14px}
-  .examples{display:flex; gap:8px; flex-wrap:wrap; justify-content:center}
-  .chip{
-    font-size:13px; padding:7px 13px; border-radius:999px; border:1px solid var(--line);
-    background:#fff; color:var(--muted); cursor:pointer;
+  .tab-panel{flex:1; min-height:0; overflow-y:auto}
+  #page-content{padding:24px}
+  #messages{padding:24px 24px 8px; display:flex; flex-direction:column; gap:20px; width:100%; max-width:968px; margin:0; flex:1; min-height:0; overflow-y:auto}
+  /* 滚动条轨道隐去，滚轮 / 触控板 / 键盘仍然可以滚动 */
+  #messages, #page-content, .menu, .tab-panel{
+    scrollbar-width:none; -ms-overflow-style:none;
   }
-  .chip:hover{border-color:var(--accent); color:var(--accent)}
+  #messages::-webkit-scrollbar, #page-content::-webkit-scrollbar,
+  .menu::-webkit-scrollbar, .tab-panel::-webkit-scrollbar{width:0; height:0}
+  #welcome{margin:auto; text-align:center; color:var(--muted)}
+  #welcome h2{font-size:20px; color:var(--ink); font-weight:600; margin:0}
+  #chat-view{display:flex; flex-direction:column; overflow:hidden; padding:0}
+  .page-wrap{max-width:920px; margin:0}
+  .page-head{display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px}
+  .page-head h2{font-size:17px; margin:0}
+  .page-head .sub{color:var(--muted); font-size:12.5px}
+  .welcome-banner{
+    display:flex; gap:20px; align-items:stretch;
+    background:var(--banner); border:1px solid var(--banner-line); border-radius:12px;
+    padding:26px 18px; margin-bottom:16px;
+  }
+  .banner-main{flex:3; min-width:0}
+  .eyebrow{color:var(--ok); font-size:12px; font-weight:700; letter-spacing:1.5px; margin-bottom:8px}
+  .welcome-banner h1{font-size:26px; line-height:1.25; margin:0 0 10px; color:var(--banner-ink); font-weight:700}
+  .welcome-banner p{margin:0; color:var(--banner-sub); font-size:14px; line-height:1.6; max-width:640px}
+  .stat-grid{display:grid; grid-template-columns:repeat(3,1fr); gap:14px}
+  .stat{background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 18px}
+  .stat .num{font-size:24px; font-weight:700}
+  .stat .lbl{color:var(--muted); font-size:12px; margin-top:2px}
+  .panel{background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; margin-top:14px}
+  .panel h3{font-size:14px; margin:0 0 12px}
+  .panel-head{display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px}
+  .panel-head h3{margin:0}
+  .panel-head .sub{color:var(--muted); font-size:12.5px}
+  .page-wrap>.panel:first-child, #provider-list>.panel:first-child{margin-top:0}
+  .table-block{padding:12px 0; border-top:1px dashed var(--line)}
+  .table-block:first-of-type{border-top:0; padding-top:0}
+  .table-block h4{margin:0 0 6px; font-size:13.5px; font-weight:600}
+  .table-block h4 .dim{color:var(--muted); font-size:12px; font-weight:400}
+  .table-cols{color:var(--muted); font-size:12.5px; line-height:1.6}
+  .row-line{display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px dashed var(--line); font-size:13px}
+  .row-line:last-child{border-bottom:0}
+  .row-line .grow{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .row-line .dim{color:var(--muted); font-size:12px}
+  .btn{
+    border:1px solid var(--line); background:var(--elev); color:var(--ink);
+    border-radius:7px; padding:6px 12px; font-size:12.5px; cursor:pointer;
+  }
+  .btn:hover{border-color:var(--accent)}
+  .btn.primary{background:var(--accent); border-color:var(--accent); color:#fff}
+  .btn.danger{color:var(--err)}
+  .field{display:flex; flex-direction:column; gap:6px; margin-bottom:12px}
+  .field label{font-size:12.5px; color:var(--muted)}
+  .field input,.field textarea,.field select{
+    background:var(--input-bg); border:1px solid var(--line); border-radius:8px;
+    color:var(--ink); padding:8px 10px; font:13px/1.5 inherit; outline:none;
+  }
+  .field input:focus,.field textarea:focus,.field select:focus{border-color:var(--accent)}
+  .field textarea{min-height:76px; resize:vertical}
+  .actions{display:flex; gap:8px; margin-top:12px}
+  .empty{color:var(--muted); font-size:13px; padding:10px 0}
+  .kv{display:grid; grid-template-columns:120px 1fr; gap:8px 14px; font-size:13px}
+  .kv .k{color:var(--muted)}
+  .plan-step{background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:10px}
+  .plan-step h4{margin:0 0 8px; font-size:13px; color:var(--muted); font-weight:600}
+  .plan-step pre{
+    margin:0; background:var(--code-bg); border:1px solid var(--line); border-radius:8px;
+    padding:10px 12px; overflow:auto; color:var(--code-ink);
+    font:12.5px/1.55 ui-monospace,Consolas,monospace; white-space:pre-wrap;
+  }
+  .logout-box{
+    max-width:420px; margin:12vh auto 0; text-align:center;
+    background:var(--card); border:1px solid var(--line); border-radius:12px; padding:32px;
+  }
+
+  .link-exit{margin-left:auto; border:0; background:none; color:var(--muted); font-size:12px; cursor:pointer}
+  .link-exit:hover{color:var(--ink)}
+  .login-mask{
+    position:fixed; inset:0; z-index:60; background:var(--bg);
+    display:flex; align-items:center; justify-content:center;
+  }
+  .login-card{
+    width:min(360px, calc(100vw - 40px)); background:var(--card);
+    border:1px solid var(--line); border-radius:14px; padding:28px;
+  }
+  .login-card .brand-mark{margin:0 auto 14px; display:flex}
+  .login-card h1{font-size:19px; margin:0 0 6px; text-align:center}
+  .login-card p{color:var(--muted); font-size:12.5px; text-align:center; margin:0 0 20px}
+  .login-card label{display:block; font-size:12.5px; color:var(--muted); margin-bottom:12px}
+  .login-card input{
+    display:block; width:100%; margin-top:6px; background:var(--input-bg);
+    border:1px solid var(--line); border-radius:8px; color:var(--ink);
+    padding:9px 10px; font:13px/1.5 inherit; outline:none;
+  }
+  .login-card input:focus{border-color:var(--accent)}
+  .login-card .btn{width:100%; padding:9px}
+  .login-error{color:var(--err); font-size:12.5px; min-height:18px; margin-top:8px; text-align:center}
+
+  .provider-card{
+    display:flex; align-items:center; justify-content:space-between; gap:16px;
+    background:var(--card); border:1px solid var(--line); border-radius:10px;
+    padding:14px 18px; margin-bottom:10px;
+  }
+  .preset-grid{display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:8px}
+  .preset{
+    border:1px solid var(--line); border-radius:8px; background:var(--elev);
+    padding:10px 12px; text-align:left; cursor:pointer; color:var(--ink);
+  }
+  .preset:hover{border-color:var(--accent)}
+  .preset b{display:block; font-size:13px; font-weight:600; margin-bottom:3px}
+  .preset span{font-size:11px; color:var(--muted); word-break:break-all}
+  .provider-card.active{border-color:var(--accent); background:var(--accent-soft)}
+  .provider-main{min-width:0}
+  .provider-name{font-size:14px; font-weight:600; margin-bottom:3px}
+  .provider-main .dim{color:var(--muted); font-size:12px; word-break:break-all}
+  .tag{
+    margin-left:6px; padding:1px 7px; border-radius:999px;
+    background:var(--accent-soft); color:var(--active-ink); font-size:10.5px; font-weight:600;
+  }
 
   .msg{display:flex; gap:10px; max-width:100%}
   .msg.user{justify-content:flex-end}
   .bubble{
     max-width:84%; padding:12px 16px; border-radius:14px; word-break:break-word;
-    background:#fff; border:1px solid var(--line); border-bottom-left-radius:4px;
+    background:var(--card); border:1px solid var(--line); border-bottom-left-radius:4px;
   }
   .msg.user .bubble{
     background:var(--accent); color:#fff; border-color:var(--accent);
     border-radius:14px; border-bottom-right-radius:4px; white-space:pre-wrap;
   }
-  .bubble.error{background:var(--err-soft); color:var(--err); border-color:#f5c9c5}
+  .bubble.error{background:var(--err-soft); color:var(--err); border-color:var(--err-bubble)}
   .bubble.analysis{width:100%; max-width:100%}
   .bubble p{margin:0 0 10px}
   .bubble p:last-child{margin-bottom:0}
@@ -67,7 +269,7 @@
   .bubble ul,.bubble ol{margin:6px 0 10px; padding-left:22px}
   .bubble li{margin:3px 0}
   .bubble code{
-    background:#eef1f5; border-radius:4px; padding:1px 5px;
+    background:var(--elev-2); border-radius:4px; padding:1px 5px; color:var(--code-ink);
     font:13px ui-monospace,Consolas,"Cascadia Mono",monospace;
   }
   .bubble pre{
@@ -79,8 +281,10 @@
   .bubble pre code{background:none; padding:0; color:inherit; font:inherit}
   .bubble table{border-collapse:collapse; margin:10px 0; width:100%; font-size:14px}
   .bubble th,.bubble td{border:1px solid var(--line); padding:6px 9px; text-align:left}
-  .bubble th{background:#f8fafc}
-  .thumb{max-width:260px; max-height:260px; border-radius:8px; display:block; margin-top:8px; border:1px solid rgba(255,255,255,.35)}
+  .bubble th{background:var(--hover)}
+  .thumb{max-width:260px; max-height:260px; border-radius:8px; display:block; margin-top:8px; border:1px solid var(--img-line)}
+  .thumbs{display:grid; grid-template-columns:repeat(4,1fr); gap:4px; margin-top:8px; max-width:320px}
+  .thumbs img{width:100%; height:64px; object-fit:cover; border-radius:6px; border:1px solid var(--img-line-soft); display:block}
   .file-chip{
     display:inline-flex; align-items:center; gap:6px; margin-top:8px;
     padding:4px 10px; border-radius:999px; font-size:12px;
@@ -97,154 +301,247 @@
   .answer{
     font-size:20px; font-weight:600; line-height:1.5; word-break:break-word;
     padding:14px 16px; border-radius:10px; background:var(--ok-soft); color:var(--ok);
-    border:1px solid #c7e9d6;
+    border:1px solid var(--ok-line);
   }
-  .answer.fail{background:var(--err-soft); color:var(--err); border-color:#f5c9c5}
+  .answer.fail{background:var(--err-soft); color:var(--err); border-color:var(--err-line)}
   .steps{margin-top:16px}
   .steps h3{font-size:14px; margin:0 0 10px; color:var(--muted); font-weight:600}
-  details{border:1px solid var(--line); border-radius:10px; margin-bottom:9px; background:#fff; overflow:hidden}
+  details{border:1px solid var(--line); border-radius:10px; margin-bottom:9px; background:var(--card); overflow:hidden}
   summary{
     padding:9px 13px; cursor:pointer; font-size:13px; list-style:none;
     display:flex; align-items:center; gap:9px; user-select:none;
   }
   summary::-webkit-details-marker{display:none}
-  summary:hover{background:#fafbfc}
+  summary:hover{background:var(--hover)}
   .dot{width:8px; height:8px; border-radius:50%; flex:none}
-  .dot.ok{background:var(--ok)} .dot.err{background:var(--err)} .dot.none{background:#c9ced6}
+  .dot.ok{background:var(--ok)} .dot.err{background:var(--err)} .dot.none{background:var(--muted)}
   .step-title{flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
   .step-time{font-size:11px; color:var(--muted); font-family:ui-monospace,Consolas,monospace}
   .body{padding:0 13px 13px}
   .label{font-size:11px; color:var(--muted); margin:11px 0 5px; letter-spacing:.4px}
-  pre.out{background:#f8fafc; color:#1f2328; border:1px solid var(--line)}
-  pre.err{background:var(--err-soft); color:var(--err); border:1px solid #f5c9c5}
+  pre.out{background:var(--code-bg); color:var(--code-ink); border:1px solid var(--line)}
+  pre.err{background:var(--err-soft); color:var(--err); border:1px solid var(--err-bubble)}
   .chart{margin-top:14px}
   .chart img{max-width:100%; border:1px solid var(--line); border-radius:10px; background:#fff}
 
   .composer{
-    padding:10px 18px 14px; background:var(--bg);
-    position:fixed; left:0; right:0; bottom:0; margin:0 auto; max-width:920px; z-index:10;
+    padding:10px 24px 12px; background:transparent;
+    position:static; flex:none; width:100%; max-width:968px; margin:0;
   }
   .attachment{
     display:flex; align-items:center; gap:10px; margin-bottom:8px; padding:8px 12px;
-    background:#fff; border:1px solid var(--line); border-radius:10px; font-size:13px;
+    background:var(--card); border:1px solid var(--line); border-radius:10px; font-size:13px;
   }
   .attachment img{width:38px; height:38px; object-fit:cover; border-radius:6px}
   .attachment .name{flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
   .attachment label{color:var(--muted); font-size:12px; display:flex; align-items:center; gap:5px}
+  .queue-bar{
+    display:flex; align-items:center; gap:10px; margin-bottom:8px; padding:7px 12px;
+    background:var(--card); border:1px dashed var(--line); border-radius:10px;
+    color:var(--muted); font-size:12.5px;
+  }
+  .queue-text{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .queue-bar button{
+    flex:none; border:0; background:none; color:var(--accent);
+    font-size:12px; cursor:pointer; padding:0;
+  }
+  .queue-bar button:hover{text-decoration:underline}
   .input-row{
-    display:flex; gap:8px; align-items:flex-end; background:#fff;
+    display:flex; gap:8px; align-items:flex-end; background:var(--composer-bg);
     border:1px solid var(--line); border-radius:14px; padding:8px;
-    box-shadow:0 1px 2px rgba(15,23,42,.04);
   }
-  .input-row:focus-within{border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft)}
+  .input-row:focus-within{border-color:var(--line-strong)}
   #attach{
-    height:38px; padding:0 12px; border-radius:10px; border:0; background:#f1f3f6;
-    color:var(--muted); font-size:14px; line-height:1; cursor:pointer; flex:none;
-    display:flex; align-items:center; gap:4px; white-space:nowrap;
+    width:34px; height:34px; padding:0; border-radius:8px; border:0; background:var(--attach-bg);
+    color:var(--muted); font-size:18px; line-height:1; cursor:pointer; flex:none;
   }
-  #attach:hover{background:var(--accent-soft); color:var(--accent)}
+  #attach:hover{background:var(--attach-hover); color:var(--ink)}
   #input{
     flex:1; border:0; outline:none; resize:none; background:transparent;
-    font:15px/1.6 inherit; max-height:160px; padding:8px 4px; color:var(--ink);
+    font:14px/1.6 inherit; max-height:160px; padding:7px 4px; color:var(--ink);
   }
+  #input::placeholder{color:var(--placeholder)}
   #send{
-    border:0; border-radius:10px; background:var(--accent); color:#fff;
-    font-size:14px; padding:10px 20px; cursor:pointer; flex:none;
+    width:34px; height:34px; padding:0; border:0; border-radius:50%; background:var(--accent);
+    color:#fff; font-size:16px; cursor:pointer; flex:none;
   }
   #send:disabled{opacity:.45; cursor:not-allowed}
-  .hint{font-size:11.5px; color:var(--muted); margin-top:8px; text-align:center}
-  .foot{font-size:11.5px; color:var(--muted); margin-top:6px; text-align:center}
+  #stop{
+    width:34px; height:34px; padding:0; border:1px solid var(--line); border-radius:50%;
+    background:var(--elev); color:var(--err); font-size:12px; cursor:pointer; flex:none;
+  }
+  #stop:hover{border-color:var(--err); background:var(--err-soft)}
+  .stopped-note{color:var(--muted); font-size:12px; margin-top:8px}
+  .composer-foot{
+    display:flex; justify-content:flex-end; gap:12px;
+    color:var(--placeholder); font-size:11.5px; padding:8px 4px 0;
+  }
   .memory-note{font-size:12px; color:var(--muted); margin-top:-8px; padding-left:2px}
   .memory-note b{color:var(--ok); font-weight:600}
+  .memory-add{display:flex; align-items:flex-end; gap:8px; margin-top:14px}
+  .memory-add .field{flex:1; margin:0}
 
-  .memory-mask{
-    position:fixed; inset:0; z-index:30; padding:20px;
-    background:rgba(15,23,42,.35);
-    display:flex; align-items:center; justify-content:center;
+  .setting-row{
+    display:flex; align-items:center; justify-content:space-between; gap:18px;
+    padding:14px 0; border-top:1px dashed var(--line);
   }
-  .memory-card{
-    width:min(560px,100%); max-height:76vh; display:flex; flex-direction:column;
-    background:#fff; border-radius:14px; box-shadow:0 20px 60px rgba(15,23,42,.2);
+  .setting-row:first-of-type{border-top:0; padding-top:2px}
+  .setting-main{min-width:0}
+  .setting-main b{display:block; font-size:13.5px; font-weight:600}
+  .setting-main span{color:var(--muted); font-size:12.5px; line-height:1.55}
+  .segmented{
+    display:flex; flex:none; gap:2px; padding:2px; border:1px solid var(--line);
+    border-radius:9px; background:var(--elev);
   }
-  .memory-card header{padding:15px 18px; border-bottom:1px solid var(--line)}
-  .memory-card h3{margin:0; font-size:16px}
-  .memory-add{display:flex; gap:8px; padding:13px 18px; border-bottom:1px solid var(--line)}
-  .memory-add input{
-    flex:1; min-width:0; border:1px solid var(--line); border-radius:8px;
-    padding:8px 10px; font:13px/1.5 inherit; outline:none;
+  .segmented button{
+    border:0; background:none; color:var(--muted); font-size:12.5px;
+    padding:6px 13px; border-radius:7px; cursor:pointer; white-space:nowrap;
   }
-  .memory-add input:focus{border-color:var(--accent)}
-  .memory-list{list-style:none; margin:0; padding:6px 18px 16px; overflow-y:auto}
-  .memory-list li{
-    display:flex; align-items:flex-start; gap:10px; padding:10px 0;
-    border-bottom:1px solid var(--line); font-size:13.5px;
+  .segmented button:hover{color:var(--ink)}
+  .segmented button.on{background:var(--accent); color:#fff}
+  .switch{position:relative; width:40px; height:22px; flex:none; cursor:pointer}
+  .switch input{position:absolute; opacity:0; width:0; height:0}
+  .switch span{
+    position:absolute; inset:0; border-radius:999px; background:var(--elev-2);
+    border:1px solid var(--line); transition:background .15s, border-color .15s;
   }
-  .memory-list li:last-child{border-bottom:0}
-  .memory-list .text{flex:1; word-break:break-word}
-  .memory-list .del{
-    flex:none; border:0; background:none; color:var(--muted);
-    font-size:12px; padding:2px 4px; cursor:pointer;
+  .switch span::after{
+    content:""; position:absolute; top:2px; left:2px; width:16px; height:16px;
+    border-radius:50%; background:var(--muted); transition:transform .15s, background .15s;
   }
-  .memory-list .del:hover{color:var(--err)}
-  .memory-empty{color:var(--muted); font-size:13px; padding:16px 0}
+  .switch input:checked + span{background:var(--accent); border-color:var(--accent)}
+  .switch input:checked + span::after{transform:translateX(18px); background:#fff}
+  .switch input:focus-visible + span{outline:2px solid var(--line-strong); outline-offset:2px}
+  .about-kv{display:flex; flex-direction:column; gap:6px; font-size:12.5px; color:var(--muted)}
+  .about-kv b{color:var(--ink); font-size:13.5px; font-weight:600}
+
+  #nav-toggle{
+    display:none; position:fixed; z-index:45; top:12px; left:12px;
+    width:36px; height:36px; padding:0; border:1px solid var(--line); border-radius:9px;
+    background:var(--card); color:var(--ink); font-size:16px; line-height:1; cursor:pointer;
+  }
+  #nav-backdrop{
+    display:none; position:fixed; inset:0; z-index:38;
+    background:rgba(0,0,0,.45); border:0;
+  }
+
+  /* 窄屏：侧栏改为抽屉，主区域占满宽度 */
+  @media (max-width: 860px) {
+    #nav-toggle{display:flex; align-items:center; justify-content:center}
+    .sidebar{
+      position:fixed; top:0; bottom:0; left:0; z-index:40; width:min(280px, 82vw);
+      transform:translateX(-100%); transition:transform .2s ease;
+      box-shadow:0 0 24px rgba(0,0,0,.35);
+    }
+    body.nav-open .sidebar{transform:translateX(0)}
+    body.nav-open #nav-backdrop{display:block}
+    /* 抽屉打开后按钮被侧栏盖住，避免和品牌图标叠在一起 */
+    body.nav-open #nav-toggle{display:none}
+    #page-content{padding:62px 14px 20px}
+    #messages{padding:62px 14px 8px}
+    .composer{padding:8px 12px 10px}
+    .stat-grid{grid-template-columns:1fr}
+    .welcome-banner{flex-direction:column; gap:14px; padding:18px 14px}
+    .welcome-banner h1{font-size:21px}
+    .panel{padding:14px}
+    .setting-row{flex-wrap:wrap; gap:10px}
+    .segmented{flex-wrap:wrap}
+    .row-line{flex-wrap:wrap}
+  }
 </style>
+<script>
+  // 主题在首次绘制前落地，避免刷新时先闪一下深色
+  (function () {
+    try {
+      var saved = JSON.parse(localStorage.getItem("ada_settings") || "{}");
+      var theme = saved && saved.theme ? saved.theme : "dark";
+      if (theme === "system") {
+        theme = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+      } else if (theme === "time") {
+        var hour = new Date().getHours();
+        theme = hour >= 7 && hour < 19 ? "light" : "dark";
+      }
+      document.documentElement.dataset.theme = theme === "light" ? "light" : "dark";
+    } catch (_) {
+      document.documentElement.dataset.theme = "dark";
+    }
+  })();
+</script>
 </head>
 <body>
-<div class="app">
-  <header>
-    <h1>AI 数据分析 Agent</h1>
-    <span class="badge" id="model-badge">…</span>
-    <span class="spacer"></span>
-    <button class="ghost" id="memory-btn">长期记忆</button>
-    <button class="ghost" id="new-chat">新对话</button>
-  </header>
-
-  <main id="messages">
-    <div id="welcome">
-      <h2>聊天，或者让我算数</h2>
-      <p>普通问题直接聊；上传表格后我会写 pandas 代码算给你看；也可以发截图或照片让我读图。</p>
-      <div class="examples">
-        <span class="chip">帮我解释一下什么叫留存率</span>
-        <span class="chip">描述一下这张图片</span>
-        <span class="chip">把这段话改得更正式一点</span>
-      </div>
-    </div>
-  </main>
-
-  <footer class="composer">
-    <div class="attachment" id="attachment" hidden>
-      <img id="att-preview" alt="" hidden>
-      <span class="name" id="att-name"></span>
-      <label id="att-analyze-wrap" hidden>
-        <input type="checkbox" id="att-analyze"> 按表格计算
-      </label>
-      <button class="ghost" id="att-remove" style="padding:3px 9px">移除</button>
-    </div>
-    <div class="input-row">
-      <button id="attach" title="上传表格或图片">＋ 上传</button>
-      <textarea id="input" rows="1" maxlength="4000" placeholder="问点什么，或者上传表格 / 图片…"></textarea>
-      <button id="send">发送</button>
-    </div>
-    <input type="file" id="file" hidden multiple
-           accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xls,.json,.jsonl,.ndjson,.parquet,.feather,.html,.htm,.pdf,.docx,.png,.jpg,.jpeg,.webp,.bmp">
-    <div class="hint">表格 CSV / Excel / JSON / Parquet / Feather / HTML / PDF / Word，可一次传多个（每个 10 MB）· 图片 PNG / JPG / WEBP / BMP（5 MB）</div>
-    <div class="foot">代码在隔离子进程里执行，有超时和断网限制；它不是安全边界，请只上传愿意公开的数据。</div>
-  </footer>
+<button id="nav-toggle" type="button" aria-label="打开菜单" data-i18n-title="nav.menu">☰</button>
+<div id="nav-backdrop" hidden></div>
+<div class="login-mask" id="login-mask">
+  <form class="login-card" id="login-form">
+    <span class="brand-mark" data-i18n="login.mark">小x</span>
+    <h1 data-i18n="login.title">小x数据分析助手</h1>
+    <p data-i18n="login.sub">登录后进入数据分析工作台</p>
+    <label><span data-i18n="login.user">用户名</span><input id="login-user" value="admin" autocomplete="username"></label>
+    <label><span data-i18n="login.pass">密码</span><input id="login-pass" type="password" autocomplete="current-password"></label>
+    <button class="btn primary" type="submit" data-i18n="login.submit">登录</button>
+    <div class="login-error" id="login-error"></div>
+  </form>
 </div>
 
-<div class="memory-mask" id="memory-mask" hidden>
-  <div class="memory-card" role="dialog" aria-modal="true" aria-labelledby="memory-title">
-    <header>
-      <h3 id="memory-title">长期记忆</h3>
-      <span class="spacer"></span>
-      <button class="ghost" id="memory-close">关闭</button>
-    </header>
-    <div class="memory-add">
-      <input id="memory-input" maxlength="200" placeholder="手动记一条，比如：我是安徽医科大学的学生">
-      <button class="ghost" id="memory-add">添加</button>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark">X</span><span>小x</span>
+      <span class="brand-clock" id="brand-clock" aria-live="off">--:--:--</span>
     </div>
-    <ul class="memory-list" id="memory-list"></ul>
-  </div>
+    <button class="new-chat" id="new-chat" data-i18n="sidebar.newChat">＋ 新会话</button>
+    <button class="history-toggle" id="history-toggle" aria-expanded="false">
+      <span data-i18n="sidebar.history">历史对话</span><span class="caret">▼</span>
+    </button>
+    <div class="conv-list" id="conv-list" hidden></div>
+    <nav class="menu" id="menu">
+      <button class="menu-item active" data-page="home"><span class="ico">⌂</span><span data-i18n="nav.home">系统首页</span></button>
+      <div class="menu-sep"></div>
+      <button class="menu-item" data-page="datasets"><span class="ico">▤</span><span data-i18n="nav.datasets">数据集管理</span></button>
+      <button class="menu-item" data-page="tables"><span class="ico">▦</span><span data-i18n="nav.tables">数据表管理</span></button>
+      <button class="menu-item" data-page="models"><span class="ico">◎</span><span data-i18n="nav.models">AI模型配置</span></button>
+      <div class="menu-sep"></div>
+      <button class="menu-item" data-page="analysis"><span class="ico">▣</span><span data-i18n="nav.analysis">对话</span></button>
+      <button class="menu-item" data-page="settings"><span class="ico">⚙</span><span data-i18n="nav.settings">设置</span></button>
+    </nav>
+    <button class="model-pill" id="model-pill" title="打开 AI 模型配置">
+      <span class="model-pill-name" id="model-pill-name">…</span>
+      <span class="model-pill-tag" id="model-pill-tag"></span>
+    </button>
+    <div class="sidebar-foot"><span class="avatar">X</span><span id="user-name">管理员</span><button class="link-exit" id="logout" data-i18n="sidebar.logout">退出</button></div>
+  </aside>
+
+  <main class="chat">
+    <div id="page-content" class="tab-panel"></div>
+    <div id="chat-view" class="tab-panel" hidden>
+      <div id="messages">
+        <div id="welcome">
+          <h2 data-i18n="welcome.title">聊天，或者让我算数</h2>
+        </div>
+      </div>
+    </div>
+
+    <footer class="composer" id="composer" hidden>
+      <div class="attachment" id="attachment" hidden>
+        <img id="att-preview" alt="" hidden>
+        <span class="name" id="att-name"></span>
+        <label id="att-analyze-wrap" hidden>
+          <input type="checkbox" id="att-analyze"><span data-i18n="attachment.analyze">按表格计算</span>
+        </label>
+        <button class="ghost" id="att-remove" style="padding:3px 9px" data-i18n="attachment.remove">移除</button>
+      </div>
+      <div class="queue-bar" id="queue-bar" hidden></div>
+      <div class="input-row">
+        <button id="attach" title="上传表格或图片" data-i18n-title="composer.attach">＋</button>
+        <textarea id="input" rows="1" maxlength="4000" placeholder="发消息开始对话；上传表格后可以直接提问" data-i18n-placeholder="composer.placeholder"></textarea>
+        <button id="stop" type="button" title="停止" data-i18n-title="composer.stop" hidden>■</button>
+        <button id="send" title="发送" data-i18n-title="composer.send">↑</button>
+      </div>
+      <div class="composer-foot"><span id="composer-model">…</span></div>
+      <input type="file" id="file" hidden multiple
+             accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xls,.json,.jsonl,.ndjson,.parquet,.feather,.html,.htm,.pdf,.docx,.png,.jpg,.jpeg,.webp,.bmp,.mp4,.mov,.m4v,.avi,.mkv,.webm">
+    </footer>
+  </main>
 </div>
 
 <script>
@@ -254,14 +551,537 @@ const inputEl = $("input");
 const sendEl = $("send");
 
 let conversationId = localStorage.getItem("chatConversationId") || null;
-let pending = null;        // {dataset_id, kind, filename, previewUrl, analyzeImage}
+let pending = null;        // {dataset_id, kind, filename, previewUrl, frames, analyzeImage}
 let streaming = false;
+let currentAbort = null;   // 当前这一轮的 AbortController，停止按钮用它中断请求
+let lastAnalysis = null;
 
-const EXAMPLES = [
-  "帮我解释一下什么叫留存率",
-  "描述一下这张图片",
-  "把这段话改得更正式一点",
+const LS = {
+  get(key, fallback) {
+    try {
+      const value = JSON.parse(localStorage.getItem(key));
+      return value === null || value === undefined ? fallback : value;
+    } catch (_) {
+      return fallback;
+    }
+  },
+  set(key, value) {
+    localStorage.setItem(key, JSON.stringify(value));
+  },
+};
+
+// ---------------------------------------------------------------------------
+// 设置：主题 / 语言 / 对话偏好（只存本浏览器）
+// ---------------------------------------------------------------------------
+const SETTINGS_KEY = "ada_settings";
+const DEFAULT_SETTINGS = { theme: "dark", lang: "zh", showTrace: true, autoScroll: true };
+
+function loadSettings() {
+  const saved = LS.get(SETTINGS_KEY, {});
+  const merged = Object.assign({}, DEFAULT_SETTINGS, saved && typeof saved === "object" ? saved : {});
+  if (!["dark", "light", "system", "time"].includes(merged.theme)) merged.theme = "dark";
+  if (!["zh", "en"].includes(merged.lang)) merged.lang = "zh";
+  merged.showTrace = merged.showTrace !== false;
+  merged.autoScroll = merged.autoScroll !== false;
+  return merged;
+}
+
+let settings = loadSettings();
+
+const I18N = {
+  zh: {
+    "app.title": "小x数据分析助手",
+    "nav.home": "系统首页",
+    "nav.datasets": "数据集管理",
+    "nav.tables": "数据表管理",
+    "nav.models": "AI模型配置",
+    "nav.analysis": "对话",
+    "nav.settings": "设置",
+    "nav.menu": "打开菜单",
+    "sidebar.newChat": "＋ 新会话",
+    "sidebar.history": "历史对话",
+    "sidebar.logout": "退出",
+    "login.mark": "小x",
+    "login.title": "小x数据分析助手",
+    "login.sub": "登录后进入数据分析工作台",
+    "login.user": "用户名",
+    "login.pass": "密码",
+    "login.submit": "登录",
+    "login.needBoth": "请输入用户名和密码",
+    "login.failed": "登录失败",
+    "login.expired": "登录已过期，请重新登录",
+    "welcome.title": "聊天，或者让我算数",
+    "composer.placeholder": "发消息开始对话；上传表格后可以直接提问",
+    "composer.attach": "上传表格或图片",
+    "composer.send": "发送",
+    "composer.stop": "停止生成",
+    "attachment.analyze": "按表格计算",
+    "attachment.remove": "移除",
+    "attachment.uploadingOne": "正在上传 {name}…",
+    "attachment.uploadingMany": "正在上传 {n} 个文件…",
+    "attachment.noVision": "（服务端未配置视觉模型，发送会失败）",
+    "attachment.tableCount": "（{n} 张表）",
+    "upload.mediaSingle": "图片和视频只能单张上传；表格可以多个一起传。",
+    "upload.failed": "上传失败",
+    "memory.saved": "已记入长期记忆",
+    "memory.sep": "：",
+    "memory.listSep": "；",
+    "memory.loading": "加载中…",
+    "memory.empty": "还没有长期记忆。",
+    "memory.placeholder": "例如：回答先给结论，再给明细",
+    "memory.add": "添加",
+    "memory.delete": "删除",
+    "memory.deleteConfirm": "删除这条记忆？",
+    "memory.count": "共 {n} 条",
+    "memory.loadFailed": "记忆加载失败",
+    "memory.addFailed": "没有保存：内容为空、重复或包含密码/密钥等敏感信息。",
+    "memory.rejected": "这类内容（密码、密钥等）不会写入长期记忆",
+    "chip.frames": "（{n} 帧）",
+    "image.videoFrame": "视频画面",
+    "image.uploaded": "上传的图片",
+    "image.chart": "分析图表",
+    "status.analyzing": "正在分析数据…",
+    "status.working": "处理中…",
+    "error.request": "请求失败（{status}）",
+    "error.generic": "出了点问题",
+    "analysis.noAnswer": "没有得出结论（{reason}）",
+    "analysis.unknownReason": "未知原因",
+    "analysis.trace": "执行轨迹（{n} 步 · {ms} ms）",
+    "analysis.step": "第 {n} 步",
+    "analysis.note": "（{note}）",
+    "analysis.ran": "执行 {ms} ms",
+    "analysis.notRun": "未执行代码",
+    "analysis.thought": "模型说明",
+    "analysis.code": "代码",
+    "analysis.stdout": "输出",
+    "analysis.result": "返回值",
+    "analysis.error": "报错",
+    "default.video": "请描述这个视频的内容。",
+    "default.imageTable": "请把图片里的表格整理成数据表并分析。",
+    "default.image": "请描述这张图片。",
+    "default.table": "请分析这份数据。",
+    "home.eyebrow": "小x数据分析助手",
+    "home.welcome": "管理员，欢迎进入数据分析工作台",
+    "home.sub": "上传数据集、查看数据表、发起分析，并追踪 Agent 的每一步执行过程。",
+    "home.statConv": "历史会话",
+    "home.statData": "上传数据集",
+    "home.statSteps": "最近一次执行步数",
+    "home.newAnalysis": "新建分析会话",
+    "home.upload": "上传数据",
+    "home.newChat": "新建会话",
+    "datasets.count": "共 {n} 个数据集",
+    "datasets.empty": "还没有上传过数据。点右上角「上传数据」。",
+    "datasets.load": "载入",
+    "datasets.delete": "删除",
+    "datasets.deleteConfirm": "删除这个数据集？服务器上的文件也会一并删除，无法恢复。",
+    "datasets.deleteFailed": "删除失败",
+    "datasets.frames": "{n} 帧",
+    "datasets.tables": "{n} 张表",
+    "tables.noneTitle": "没有可查看的数据表",
+    "tables.noneBody": "先到「数据集管理」载入一份数据。",
+    "tables.goDatasets": "去数据集管理",
+    "tables.videoTitle": "视频没有数据表",
+    "tables.videoBody": "视频会被抽成 {n} 帧交给视觉模型，去「对话」里提问就行。",
+    "tables.goChat": "去对话",
+    "tables.rows": "{n} 行",
+    "tables.cols": "{n} 列",
+    "tables.tableCount": "{n} 张表",
+    "tables.colSep": "、",
+    "models.presets": "常用服务商",
+    "models.loading": "加载中…",
+    "models.add": "新增供应商",
+    "models.empty": "还没有供应商。点右上角「新增供应商」。",
+    "models.current": "当前：{name} · {model}",
+    "models.currentTag": "当前",
+    "models.keyLine": "密钥 {state} · 视觉 {vision}",
+    "models.keySet": "已配置",
+    "models.keyUnset": "未配置",
+    "models.vision": "视觉",
+    "models.notSet": "未配置",
+    "models.activate": "启用",
+    "models.edit": "编辑",
+    "models.delete": "删除",
+    "models.save": "保存",
+    "models.cancel": "取消",
+    "models.name": "名称",
+    "models.namePh": "例如：DeepSeek 官方",
+    "models.base": "接口地址",
+    "models.key": "API Key（留空表示不修改）",
+    "models.model": "模型 ID",
+    "models.vbase": "视觉接口地址（可选）",
+    "models.vkey": "视觉 API Key（可选）",
+    "models.vkeyPh": "留空表示不修改",
+    "models.vmodel": "视觉模型 ID（可选）",
+    "models.editTitle": "编辑供应商",
+    "models.addTitle": "新增供应商",
+    "models.required": "名称、接口地址、模型 ID 必填",
+    "models.readFailed": "读取失败",
+    "models.deleteConfirm": "删除供应商「{name}」？",
+    "models.saveFailed": "保存失败",
+    "models.activateFailed": "启用失败",
+    "models.deleteFailed": "删除失败",
+    "history.loading": "正在加载…",
+    "history.empty": "还没有历史对话",
+    "history.loadFailed": "加载失败",
+    "history.untitled": "新对话",
+    "history.now": "刚刚",
+    "history.minutes": "{n} 分钟前",
+    "history.hours": "{n} 小时前",
+    "history.deleteTitle": "删除这个会话",
+    "history.deleteConfirm": "删除这个会话？删除后无法恢复。",
+    "history.deleteFailed": "删除失败",
+    "chat.sessionGone": "会话不存在",
+    "chat.busy": "正在分析中，等这一步完成再新建会话。",
+    "chat.stopped": "已停止生成。",
+    "chat.stopConfirm": "停止当前回答，并清空排队的 {n} 条消息？",
+    "queue.pending": "已排队 {n} 条：{text}（当前回答结束后自动发送）",
+    "queue.clear": "清空",
+    "model.unconfigured": "模型未配置",
+    "model.unavailable": "服务不可用",
+    "model.vision": "视觉",
+    "model.noKey": "未配置密钥",
+    "model.pillTitle": "当前模型：{name}（点击打开 AI 模型配置）",
+    "settings.appearance": "外观",
+    "settings.local": "设置只保存在当前浏览器",
+    "settings.theme": "主题",
+    "settings.themeSub": "深色适合夜间，浅色适合白天；也可以跟随系统，或按 7:00–19:00 自动切换。",
+    "settings.dark": "深色",
+    "settings.light": "浅色",
+    "settings.system": "跟随系统",
+    "settings.time": "跟随时间",
+    "settings.language": "语言",
+    "settings.languageSub": "只改变界面文字，模型仍按你提问的语言回答。",
+    "settings.chatPrefs": "对话",
+    "settings.trace": "显示执行轨迹",
+    "settings.traceSub": "分析类回答下方折叠显示每一步的代码、输出和报错。",
+    "settings.autoscroll": "自动滚动",
+    "settings.autoscrollSub": "收到新内容时自动跟随到底部。",
+    "settings.memory": "长期记忆",
+    "settings.memorySub": "小x 会记住你说「记住……」的内容，以及对话里值得保留的偏好；最多保留 100 条。",
+    "settings.about": "关于",
+    "settings.aboutName": "小x数据分析助手 · 本地单机版",
+    "settings.aboutStack": "前端原生 HTML / CSS / JS，后端 FastAPI + pandas，分析在子进程沙箱里跑。",
+    "settings.aboutPrivacy": "对话与数据集存在本机，设置只保存在这个浏览器。",
+    "settings.reset": "恢复默认设置",
+    "settings.resetConfirm": "恢复默认设置？（不会删除数据）",
+  },
+  en: {
+    "app.title": "XiaoX Data Analyst",
+    "nav.home": "Home",
+    "nav.datasets": "Datasets",
+    "nav.tables": "Tables",
+    "nav.models": "AI Models",
+    "nav.analysis": "Chat",
+    "nav.settings": "Settings",
+    "nav.menu": "Open menu",
+    "sidebar.newChat": "＋ New chat",
+    "sidebar.history": "History",
+    "sidebar.logout": "Sign out",
+    "login.mark": "X",
+    "login.title": "XiaoX Data Analyst",
+    "login.sub": "Sign in to your data workspace",
+    "login.user": "Username",
+    "login.pass": "Password",
+    "login.submit": "Sign in",
+    "login.needBoth": "Enter a username and password",
+    "login.failed": "Sign-in failed",
+    "login.expired": "Session expired — sign in again",
+    "welcome.title": "Chat, or let me do the math",
+    "composer.placeholder": "Send a message, or upload a table and ask about it",
+    "composer.attach": "Upload a table, image or video",
+    "composer.send": "Send",
+    "composer.stop": "Stop generating",
+    "attachment.analyze": "Calculate as table",
+    "attachment.remove": "Remove",
+    "attachment.uploadingOne": "Uploading {name}…",
+    "attachment.uploadingMany": "Uploading {n} files…",
+    "attachment.noVision": " (no vision model configured; sending will fail)",
+    "attachment.tableCount": " ({n} tables)",
+    "upload.mediaSingle": "Upload one image or video at a time; tables can be batched.",
+    "upload.failed": "Upload failed",
+    "memory.saved": "Saved to long-term memory",
+    "memory.sep": ": ",
+    "memory.listSep": "; ",
+    "memory.loading": "Loading…",
+    "memory.empty": "No long-term memories yet.",
+    "memory.placeholder": "e.g. Lead with the conclusion, then the details",
+    "memory.add": "Add",
+    "memory.delete": "Delete",
+    "memory.deleteConfirm": "Delete this memory?",
+    "memory.count": "{n} saved",
+    "memory.loadFailed": "Failed to load memories",
+    "memory.addFailed": "Not saved: empty, duplicate, or contains secrets such as passwords or API keys.",
+    "memory.rejected": "Secrets such as passwords or API keys are not saved to long-term memory",
+    "chip.frames": " ({n} frames)",
+    "image.videoFrame": "Video frame",
+    "image.uploaded": "Uploaded image",
+    "image.chart": "Chart",
+    "status.analyzing": "Analyzing data…",
+    "status.working": "Working…",
+    "error.request": "Request failed ({status})",
+    "error.generic": "Something went wrong",
+    "analysis.noAnswer": "No conclusion ({reason})",
+    "analysis.unknownReason": "unknown reason",
+    "analysis.trace": "Execution trace ({n} steps · {ms} ms)",
+    "analysis.step": "Step {n}",
+    "analysis.note": " ({note})",
+    "analysis.ran": "ran {ms} ms",
+    "analysis.notRun": "code not run",
+    "analysis.thought": "Model note",
+    "analysis.code": "Code",
+    "analysis.stdout": "Output",
+    "analysis.result": "Return value",
+    "analysis.error": "Error",
+    "default.video": "Describe what happens in this video.",
+    "default.imageTable": "Extract the table in the image into a dataset and analyze it.",
+    "default.image": "Describe this image.",
+    "default.table": "Analyze this data.",
+    "home.eyebrow": "XiaoX Data Analyst",
+    "home.welcome": "Welcome to your data workspace",
+    "home.sub": "Upload datasets, inspect tables, run analyses, and follow every step the agent takes.",
+    "home.statConv": "Conversations",
+    "home.statData": "Datasets",
+    "home.statSteps": "Steps in last run",
+    "home.newAnalysis": "New analysis chat",
+    "home.upload": "Upload data",
+    "home.newChat": "New chat",
+    "datasets.count": "{n} datasets",
+    "datasets.empty": "No datasets yet. Use “Upload data” at the top right.",
+    "datasets.load": "Load",
+    "datasets.delete": "Delete",
+    "datasets.deleteConfirm": "Delete this dataset? The files on the server are removed too; this cannot be undone.",
+    "datasets.deleteFailed": "Failed to delete",
+    "datasets.frames": "{n} frames",
+    "datasets.tables": "{n} tables",
+    "tables.noneTitle": "No tables to show",
+    "tables.noneBody": "Load a dataset from “Datasets” first.",
+    "tables.goDatasets": "Go to datasets",
+    "tables.videoTitle": "Video has no tables",
+    "tables.videoBody": "The video is sampled into {n} frames for the vision model — ask about it in Chat.",
+    "tables.goChat": "Go to chat",
+    "tables.rows": "{n} rows",
+    "tables.cols": "{n} cols",
+    "tables.tableCount": "{n} tables",
+    "tables.colSep": ", ",
+    "models.presets": "Providers",
+    "models.loading": "Loading…",
+    "models.add": "Add provider",
+    "models.empty": "No providers yet. Use “Add provider” at the top right.",
+    "models.current": "Current: {name} · {model}",
+    "models.currentTag": "Current",
+    "models.keyLine": "Key {state} · Vision {vision}",
+    "models.keySet": "set",
+    "models.keyUnset": "not set",
+    "models.vision": "Vision",
+    "models.notSet": "not set",
+    "models.activate": "Activate",
+    "models.edit": "Edit",
+    "models.delete": "Delete",
+    "models.save": "Save",
+    "models.cancel": "Cancel",
+    "models.name": "Name",
+    "models.namePh": "e.g. DeepSeek official",
+    "models.base": "Base URL",
+    "models.key": "API key (leave blank to keep)",
+    "models.model": "Model ID",
+    "models.vbase": "Vision base URL (optional)",
+    "models.vkey": "Vision API key (optional)",
+    "models.vkeyPh": "Leave blank to keep",
+    "models.vmodel": "Vision model ID (optional)",
+    "models.editTitle": "Edit provider",
+    "models.addTitle": "Add provider",
+    "models.required": "Name, base URL and model ID are required",
+    "models.readFailed": "Failed to load",
+    "models.deleteConfirm": "Delete provider “{name}”?",
+    "models.saveFailed": "Save failed",
+    "models.activateFailed": "Activation failed",
+    "models.deleteFailed": "Delete failed",
+    "history.loading": "Loading…",
+    "history.empty": "No conversations yet",
+    "history.loadFailed": "Failed to load",
+    "history.untitled": "New chat",
+    "history.now": "just now",
+    "history.minutes": "{n} min ago",
+    "history.hours": "{n} h ago",
+    "history.deleteTitle": "Delete this conversation",
+    "history.deleteConfirm": "Delete this conversation? This cannot be undone.",
+    "history.deleteFailed": "Failed to delete",
+    "chat.sessionGone": "Conversation not found",
+    "chat.busy": "Still working — wait for this step before starting a new chat.",
+    "chat.stopped": "Generation stopped.",
+    "chat.stopConfirm": "Stop the current answer and clear {n} queued message(s)?",
+    "queue.pending": "{n} queued: {text} (sent after the current answer)",
+    "queue.clear": "Clear",
+    "model.unconfigured": "No model configured",
+    "model.unavailable": "Service unavailable",
+    "model.vision": "Vision",
+    "model.noKey": "No API key",
+    "model.pillTitle": "Current model: {name} (click to configure)",
+    "settings.appearance": "Appearance",
+    "settings.local": "Settings are stored in this browser",
+    "settings.theme": "Theme",
+    "settings.themeSub": "Dark suits night, light suits day. Or follow the system, or switch by time (07:00–19:00).",
+    "settings.dark": "Dark",
+    "settings.light": "Light",
+    "settings.system": "System",
+    "settings.time": "By time",
+    "settings.language": "Language",
+    "settings.languageSub": "Changes the interface only; the model still answers in the language you ask.",
+    "settings.chatPrefs": "Chat",
+    "settings.trace": "Show execution trace",
+    "settings.traceSub": "Show each step's code, output and errors under analysis answers.",
+    "settings.autoscroll": "Auto-scroll",
+    "settings.autoscrollSub": "Follow new content to the bottom.",
+    "settings.memory": "Long-term memory",
+    "settings.memorySub": "XiaoX remembers what you ask it to with “remember …”, plus preferences worth keeping from the conversation (up to 100).",
+    "settings.about": "About",
+    "settings.aboutName": "XiaoX Data Analyst · Local edition",
+    "settings.aboutStack": "Vanilla HTML/CSS/JS front end; FastAPI + pandas back end with a subprocess sandbox.",
+    "settings.aboutPrivacy": "Conversations and datasets stay on this machine; settings live in this browser.",
+    "settings.reset": "Reset to defaults",
+    "settings.resetConfirm": "Reset settings to defaults? (data is kept)",
+  },
+};
+
+function t(key, vars) {
+  const table = I18N[settings.lang] || I18N.zh;
+  let text = table[key];
+  if (text === undefined) text = I18N.zh[key] !== undefined ? I18N.zh[key] : key;
+  if (vars) {
+    Object.keys(vars).forEach((name) => {
+      text = text.split("{" + name + "}").join(String(vars[name]));
+    });
+  }
+  return text;
+}
+
+let currentPage = "home";
+
+const PROVIDER_PRESETS = [
+  { name: "DeepSeek", base_url: "https://api.deepseek.com", model: "deepseek-flash" },
+  { name: "OpenAI", base_url: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+  { name: "Gemini", base_url: "https://generativelanguage.googleapis.com/v1beta/openai/", model: "gemini-2.0-flash" },
+  { name: "通义千问", base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
+  { name: "Kimi 月之暗面", base_url: "https://api.moonshot.cn/v1", model: "moonshot-v1-8k" },
+  { name: "智谱 GLM", base_url: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4.6v-flash", vision_base_url: "https://open.bigmodel.cn/api/paas/v4", vision_model: "glm-4.6v-flash" },
+  { name: "硅基流动", base_url: "https://api.siliconflow.cn/v1", model: "deepseek-ai/DeepSeek-V3" },
+  { name: "OpenRouter", base_url: "https://openrouter.ai/api/v1", model: "anthropic/claude-3.5-sonnet" },
+  { name: "Ollama 本地", base_url: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b" },
+  { name: "LM Studio 本地", base_url: "http://127.0.0.1:1234/v1", model: "local-model" },
 ];
+
+// ---------------------------------------------------------------------------
+// 主题 / 语言 / 时钟
+// ---------------------------------------------------------------------------
+const systemLight = window.matchMedia("(prefers-color-scheme: light)");
+
+function isDaytime() {
+  const hour = new Date().getHours();
+  return hour >= 7 && hour < 19;
+}
+
+function resolvedTheme() {
+  if (settings.theme === "system") return systemLight.matches ? "light" : "dark";
+  if (settings.theme === "time") return isDaytime() ? "light" : "dark";
+  return settings.theme === "light" ? "light" : "dark";
+}
+
+function applyTheme() {
+  document.documentElement.dataset.theme = resolvedTheme();
+}
+
+function tickClock() {
+  const el = $("brand-clock");
+  if (!el) return;
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  const time = pad(now.getHours()) + ":" + pad(now.getMinutes()) + ":" + pad(now.getSeconds());
+  if (settings.lang === "en") {
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+      "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    el.textContent = months[now.getMonth()] + " " + now.getDate() + " " + time;
+  } else {
+    el.textContent = (now.getMonth() + 1) + "月" + now.getDate() + "日 " + time;
+  }
+  // 「跟随时间」在 7:00 / 19:00 跨点时自动换主题，不用手动刷新
+  if (settings.theme === "time") {
+    const theme = resolvedTheme();
+    if (document.documentElement.dataset.theme !== theme) {
+      document.documentElement.dataset.theme = theme;
+    }
+  }
+}
+
+function applyStaticText() {
+  document.documentElement.lang = settings.lang === "en" ? "en" : "zh-CN";
+  document.title = t("app.title");
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    el.textContent = t(el.dataset.i18n);
+  });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+    el.placeholder = t(el.dataset.i18nPlaceholder);
+  });
+  document.querySelectorAll("[data-i18n-title]").forEach((el) => {
+    el.title = t(el.dataset.i18nTitle);
+  });
+}
+
+function applySettings() {
+  applyTheme();
+  applyStaticText();
+  renderModelLabels();
+  tickClock();
+  if (currentPage === "analysis") {
+    const welcome = document.querySelector("#welcome h2");
+    if (welcome) welcome.textContent = t("welcome.title");
+  } else {
+    renderPage(currentPage);
+  }
+}
+
+function saveSettings(patch) {
+  settings = Object.assign({}, settings, patch);
+  LS.set(SETTINGS_KEY, settings);
+  applySettings();
+}
+
+if (systemLight.addEventListener) {
+  systemLight.addEventListener("change", () => {
+    if (settings.theme === "system") applyTheme();
+  });
+}
+
+function getDatasets() {
+  const list = LS.get("ada_datasets", []);
+  return Array.isArray(list) ? list : [];
+}
+
+function saveDatasets(list) {
+  LS.set("ada_datasets", list.slice(0, 20));
+}
+
+function rememberDataset(entry) {
+  const record = {
+    dataset_id: entry.dataset_id,
+    kind: entry.kind || "table",
+    filename: entry.filename || "",
+    format: entry.format || "",
+    tableCount: entry.tableCount || 0,
+    tables: entry.tables || [],
+    frameCount: entry.frameCount || 0,
+    duration: entry.duration || 0,
+    frames: entry.frames || [],
+    time: Date.now(),
+  };
+  const list = getDatasets().filter((item) => item.dataset_id !== record.dataset_id);
+  list.unshift(record);
+  saveDatasets(list);
+}
+
+function activeDataset() {
+  if (!pending) return null;
+  return getDatasets().find((item) => item.dataset_id === pending.dataset_id) || pending;
+}
 
 // ---------------------------------------------------------------------------
 // 工具
@@ -283,12 +1103,22 @@ function addMemoryNote(bubble, facts) {
   if (!facts || !facts.length) return;
   const note = document.createElement("div");
   note.className = "memory-note";
-  note.innerHTML = "<b>已记入长期记忆</b>：" + escapeHtml(facts.join("；"));
+  note.innerHTML = "<b>" + escapeHtml(t("memory.saved")) + "</b>" + escapeHtml(t("memory.sep")) +
+    escapeHtml(facts.join(t("memory.listSep")));
   bubble.parentElement.insertAdjacentElement("afterend", note);
   scrollDown();
 }
 
-function scrollDown() {
+function addMemoryRejectedNote(bubble) {
+  const note = document.createElement("div");
+  note.className = "memory-note";
+  note.textContent = t("memory.rejected");
+  bubble.parentElement.insertAdjacentElement("afterend", note);
+  scrollDown();
+}
+
+function scrollDown(force) {
+  if (!force && !settings.autoScroll) return;
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 
@@ -410,7 +1240,12 @@ function addUserBubble(text, attachment, imageUrls, dataset) {
   bubble.textContent = text || "";
   row.appendChild(bubble);
 
-  if (attachment && attachment.previewUrl) {
+  // 视频一次有 8 帧，用网格排；普通图片仍然单张显示
+  const videoFrames = attachment && attachment.kind === "video"
+    ? (attachment.frames || (attachment.previewUrl ? [attachment.previewUrl] : []))
+    : [];
+
+  if (attachment && attachment.previewUrl && !videoFrames.length) {
     const img = document.createElement("img");
     img.className = "thumb";
     img.src = attachment.previewUrl;
@@ -418,20 +1253,38 @@ function addUserBubble(text, attachment, imageUrls, dataset) {
     bubble.appendChild(img);
   }
 
-  const urls = imageUrls || [];
-  urls.forEach((url) => {
-    const img = document.createElement("img");
-    img.className = "thumb";
-    img.src = url;
-    img.alt = "上传的图片";
-    bubble.appendChild(img);
-  });
+  const urls = videoFrames.length ? videoFrames : (imageUrls || []);
+  if (urls.length > 1) {
+    const grid = document.createElement("div");
+    grid.className = "thumbs";
+    urls.forEach((url) => {
+      const img = document.createElement("img");
+      img.src = url;
+      img.alt = t("image.videoFrame");
+      img.onerror = () => img.remove();
+      grid.appendChild(img);
+    });
+    bubble.appendChild(grid);
+  } else {
+    urls.forEach((url) => {
+      const img = document.createElement("img");
+      img.className = "thumb";
+      img.src = url;
+      img.alt = t("image.uploaded");
+      img.onerror = () => img.remove();
+      bubble.appendChild(img);
+    });
+  }
 
-  const file = dataset || (attachment && attachment.kind === "table" ? attachment : null);
+  const file = dataset ||
+    (attachment && (attachment.kind === "table" || attachment.kind === "video")
+      ? attachment
+      : null);
   if (file && file.filename) {
     const chip = document.createElement("div");
     chip.className = "file-chip";
-    chip.textContent = "📄 " + file.filename;
+    chip.textContent = (file.kind === "video" ? "🎬 " : "📄 ") + file.filename +
+      (file.kind === "video" && file.frameCount ? t("chip.frames", { n: file.frameCount }) : "");
     bubble.appendChild(chip);
   }
 
@@ -489,7 +1342,9 @@ function renderAnalysis(bubble, data) {
     answer.textContent = data.answer;
   } else {
     answer.className = "answer fail";
-    answer.textContent = "没有得出结论（" + (data.stop_reason || "未知原因") + "）";
+    answer.textContent = t("analysis.noAnswer", {
+      reason: data.stop_reason || t("analysis.unknownReason"),
+    });
   }
   bubble.appendChild(answer);
 
@@ -498,7 +1353,7 @@ function renderAnalysis(bubble, data) {
     div.className = "chart";
     const img = document.createElement("img");
     img.src = url;
-    img.alt = "分析图表";
+    img.alt = t("image.chart");
     div.appendChild(img);
     bubble.appendChild(div);
   });
@@ -506,9 +1361,9 @@ function renderAnalysis(bubble, data) {
   const steps = document.createElement("div");
   steps.className = "steps";
   const list = data.steps || [];
-  if (list.length) {
+  if (list.length && settings.showTrace) {
     const title = document.createElement("h3");
-    title.textContent = "执行轨迹（" + list.length + " 步 · " + (data.total_ms || 0) + " ms）";
+    title.textContent = t("analysis.trace", { n: list.length, ms: data.total_ms || 0 });
     steps.appendChild(title);
   }
 
@@ -523,15 +1378,15 @@ function renderAnalysis(bubble, data) {
       '<span class="step-title"></span>' +
       '<span class="step-time">' + (step.llm_ms || 0) + " ms</span>";
     summary.querySelector(".step-title").textContent =
-      "第 " + step.index + " 步" + (step.note ? "（" + step.note + "）" : "") +
-      (result ? " · 执行 " + result.duration_ms + " ms" : " · 未执行代码");
+      t("analysis.step", { n: step.index }) + (step.note ? t("analysis.note", { note: step.note }) : "") +
+      " · " + (result ? t("analysis.ran", { ms: result.duration_ms }) : t("analysis.notRun"));
     details.appendChild(summary);
 
     const body = document.createElement("div");
     body.className = "body";
 
     if (step.thought) {
-      body.appendChild(label("模型说明"));
+      body.appendChild(label(t("analysis.thought")));
       const p = document.createElement("div");
       p.style.fontSize = "14px";
       p.style.whiteSpace = "pre-wrap";
@@ -539,19 +1394,19 @@ function renderAnalysis(bubble, data) {
       body.appendChild(p);
     }
     if (step.code) {
-      body.appendChild(label("代码"));
+      body.appendChild(label(t("analysis.code")));
       body.appendChild(pre(step.code, ""));
     }
     if (result && result.stdout) {
-      body.appendChild(label("输出"));
+      body.appendChild(label(t("analysis.stdout")));
       body.appendChild(pre(result.stdout, "out"));
     }
     if (result && result.result_repr) {
-      body.appendChild(label("返回值"));
+      body.appendChild(label(t("analysis.result")));
       body.appendChild(pre(result.result_repr, "out"));
     }
     if (result && result.error) {
-      body.appendChild(label("报错"));
+      body.appendChild(label(t("analysis.error")));
       body.appendChild(pre(result.error, "err"));
     }
 
@@ -559,22 +1414,23 @@ function renderAnalysis(bubble, data) {
     steps.appendChild(details);
   });
 
-  if (list.length) bubble.appendChild(steps);
+  if (list.length && settings.showTrace) bubble.appendChild(steps);
   scrollDown();
 }
 
 // ---------------------------------------------------------------------------
 // SSE
 // ---------------------------------------------------------------------------
-async function streamChat(payload, handlers) {
+async function streamChat(payload, handlers, signal) {
   const resp = await fetch("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    signal,
   });
 
   if (!resp.ok) {
-    let detail = "请求失败（" + resp.status + "）";
+    let detail = t("error.request", { status: resp.status });
     try {
       const body = await resp.json();
       if (body.detail) detail = body.detail;
@@ -630,36 +1486,50 @@ async function upload(files) {
   $("attachment").hidden = false;
   $("att-preview").hidden = true;
 
-  const images = files.filter((file) => /\.(png|jpe?g|webp|bmp)$/i.test(file.name));
-  if (images.length && files.length > 1) {
-    addErrorBubble("图片只能单张上传；表格可以多个一起传。");
+  const media = files.filter((file) =>
+    /\.(png|jpe?g|webp|bmp|mp4|mov|m4v|avi|mkv|webm)$/i.test(file.name)
+  );
+  if (media.length && files.length > 1) {
+    addErrorBubble(t("upload.mediaSingle"));
     $("attachment").hidden = true;
     return;
   }
   nameEl.textContent = files.length > 1
-    ? "正在上传 " + files.length + " 个文件…"
-    : "正在上传 " + files[0].name + "…";
+    ? t("attachment.uploadingMany", { n: files.length })
+    : t("attachment.uploadingOne", { name: files[0].name });
 
   const form = new FormData();
   for (const file of files) form.append("files", file);
   try {
     const resp = await fetch("/api/upload", { method: "POST", body: form });
     const data = await resp.json();
-    if (!resp.ok) throw new Error(data.detail || "上传失败");
+    if (!resp.ok) throw new Error(data.detail || t("upload.failed"));
 
     clearPending();
+    const frames = data.kind === "video"
+      ? (data.frames || []).map((path) => "/api/datasets/" + data.dataset_id + "/" + path)
+      : [];
     pending = {
       dataset_id: data.dataset_id,
       kind: data.kind,
       filename: data.filename,
+      format: data.format || "",
       tableCount: data.table_count || 0,
-      previewUrl: data.kind === "image" ? URL.createObjectURL(files[0]) : null,
+      tables: data.tables || [],
+      frameCount: data.frame_count || 0,
+      duration: data.duration || 0,
+      frames: frames,
+      previewUrl: data.kind === "image"
+        ? URL.createObjectURL(files[0])
+        : frames.length ? frames[0] : null,
       analyzeImage: false,
     };
+    rememberDataset(pending);
     renderAttachment();
+    if (currentPage !== "analysis") showPage("analysis");
 
-    if (data.kind === "image" && !data.vision_configured) {
-      nameEl.textContent += "（服务端未配置视觉模型，发图会失败）";
+    if ((data.kind === "image" || data.kind === "video") && !data.vision_configured) {
+      nameEl.textContent += t("attachment.noVision");
     }
   } catch (err) {
     clearPending();
@@ -672,9 +1542,12 @@ function renderAttachment() {
   const box = $("attachment");
   if (!pending) { box.hidden = true; return; }
   box.hidden = false;
-  $("att-name").textContent = pending.tableCount > 1
-    ? pending.filename + "（" + pending.tableCount + " 张表）"
-    : pending.filename;
+  $("att-name").textContent =
+    pending.kind === "video" && pending.frameCount
+      ? pending.filename + t("chip.frames", { n: pending.frameCount })
+      : pending.tableCount > 1
+        ? pending.filename + t("attachment.tableCount", { n: pending.tableCount })
+        : pending.filename;
   const preview = $("att-preview");
   preview.hidden = !pending.previewUrl;
   if (pending.previewUrl) preview.src = pending.previewUrl;
@@ -683,7 +1556,10 @@ function renderAttachment() {
 }
 
 function clearPending() {
-  if (pending && pending.previewUrl) URL.revokeObjectURL(pending.previewUrl);
+  // 只有本地预览的 blob 地址需要回收，视频首帧是服务端地址
+  if (pending && pending.previewUrl && pending.previewUrl.startsWith("blob:")) {
+    URL.revokeObjectURL(pending.previewUrl);
+  }
   pending = null;
   $("attachment").hidden = true;
 }
@@ -694,8 +1570,74 @@ $("att-analyze").onchange = (event) => {
 };
 
 // ---------------------------------------------------------------------------
-// 发送
+// 登录
 // ---------------------------------------------------------------------------
+$("login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const error = $("login-error");
+  error.textContent = "";
+  const username = $("login-user").value.trim();
+  const password = $("login-pass").value;
+  if (!username || !password) {
+    error.textContent = t("login.needBoth");
+    return;
+  }
+  try {
+    const resp = await fetch("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || t("login.failed"));
+    $("login-pass").value = "";
+    $("login-mask").hidden = true;
+    $("user-name").textContent = data.username || username;
+    showPage("home");
+    loadConversation();
+  } catch (err) {
+    error.textContent = err.message;
+  }
+});
+
+$("logout").onclick = async () => {
+  await fetch("/api/logout", { method: "POST" });
+  $("login-mask").hidden = false;
+  $("login-user").focus();
+};
+
+// 会话过期时统一回到登录页，而不是在聊天气泡里显示 “HTTP 401”。
+const nativeFetch = window.fetch.bind(window);
+window.fetch = async (input, init) => {
+  const resp = await nativeFetch(input, init);
+  const url = typeof input === "string" ? input : (input && input.url) || "";
+  if (
+    resp.status === 401 &&
+    !url.includes("/api/login") &&
+    !url.includes("/api/me")
+  ) {
+    $("login-mask").hidden = false;
+    $("login-error").textContent = t("login.expired");
+    $("login-pass").focus();
+  }
+  return resp;
+};
+
+async function boot() {
+  try {
+    const resp = await fetch("/api/me");
+    if (!resp.ok) throw new Error("未登录");
+    const data = await resp.json();
+    $("user-name").textContent = data.username || "管理员";
+    $("login-mask").hidden = true;
+    showPage("home");
+    loadConversation();
+  } catch (_) {
+    $("login-mask").hidden = false;
+    $("login-pass").focus();
+  }
+}
+
 inputEl.addEventListener("input", autoGrow);
 inputEl.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -705,21 +1647,87 @@ inputEl.addEventListener("keydown", (event) => {
 });
 sendEl.onclick = send;
 
-async function send() {
-  if (streaming) return;
-  const text = inputEl.value.trim();
-  if (!text) return;
+function defaultQuestion(attachment) {
+  if (attachment.kind === "video") return t("default.video");
+  if (attachment.kind === "image") {
+    return attachment.analyzeImage ? t("default.imageTable") : t("default.image");
+  }
+  return t("default.table");
+}
 
+// 分析进行中时，用户再发的指令先排队，等当前回答结束后按顺序自动发送
+const sendQueue = [];
+
+function renderQueueBar() {
+  const bar = $("queue-bar");
+  if (!sendQueue.length) {
+    bar.hidden = true;
+    bar.innerHTML = "";
+    return;
+  }
+  const first = sendQueue[0].text;
+  const text = t("queue.pending", {
+    n: sendQueue.length,
+    text: first.length > 40 ? first.slice(0, 40) + "…" : first,
+  });
+  bar.innerHTML =
+    '<span class="queue-text">' + escapeHtml(text) + '</span>' +
+    '<button type="button" id="queue-clear">' + escapeHtml(t("queue.clear")) + '</button>';
+  bar.hidden = false;
+  $("queue-clear").onclick = () => {
+    sendQueue.length = 0;
+    renderQueueBar();
+  };
+}
+
+function updateStopButton() {
+  const button = $("stop");
+  if (button) button.hidden = !streaming;
+}
+
+function stopStreaming() {
+  if (!streaming || !currentAbort) return;
+  if (sendQueue.length && !confirm(t("chat.stopConfirm", { n: sendQueue.length }))) {
+    return;
+  }
+  // 停止就一并清空排队，否则下一轮会在用户不知情时自动开始
+  sendQueue.length = 0;
+  renderQueueBar();
+  currentAbort.abort();
+}
+
+$("stop").onclick = stopStreaming;
+
+function send() {
+  let text = inputEl.value.trim();
   const attachment = pending;
-  addUserBubble(text, attachment, null, attachment && attachment.kind === "table" ? attachment : null);
+  if (!text) {
+    // 只发文件也可以：自动带一句默认问题，免得模型收到空消息
+    if (!attachment) return;
+    text = defaultQuestion(attachment);
+  }
   inputEl.value = "";
   autoGrow();
+  if (streaming) {
+    sendQueue.push({ text, attachment });
+    renderQueueBar();
+    return;
+  }
+  runMessage(text, attachment);
+}
+
+async function runMessage(text, attachment) {
+  addUserBubble(text, attachment, null, attachment && attachment.kind === "table" ? attachment : null);
+  scrollDown(true);  // 自己发的消息总是滚到底部，跟随设置只影响流式内容
   streaming = true;
-  sendEl.disabled = true;
+  updateStopButton();
+  const controller = new AbortController();
+  currentAbort = controller;
 
   const bubble = addBotBubble();
   let acc = "";
   let route = "chat";
+  let hasAnalysis = false;
 
   try {
     await streamChat(
@@ -733,13 +1741,14 @@ async function send() {
         meta(data) {
           conversationId = data.conversation_id;
           localStorage.setItem("chatConversationId", conversationId);
+          rememberConversation(text.slice(0, 28));
           route = data.route || "chat";
           if (route === "analysis") {
-            bubble.innerHTML = "正在分析数据…";
+            bubble.innerHTML = escapeHtml(t("status.analyzing"));
           }
         },
         status(data) {
-          bubble.innerHTML = escapeHtml(data.text || "处理中…");
+          bubble.innerHTML = escapeHtml(data.text || t("status.working"));
         },
         delta(data) {
           acc += data.text || "";
@@ -747,11 +1756,13 @@ async function send() {
           scrollDown();
         },
         analysis(data) {
+          lastAnalysis = data;
+          hasAnalysis = true;
           renderAnalysis(bubble, data);
         },
         error(data) {
           bubble.className = "bubble error";
-          bubble.textContent = data.detail || "出了点问题";
+          bubble.textContent = data.detail || t("error.generic");
         },
         done(data) {
           if (route === "analysis") return;  // 分析结果已经由 analysis 事件渲染
@@ -762,19 +1773,770 @@ async function send() {
             scrollDown();
           }
           if (data && data.remembered) addMemoryNote(bubble, data.remembered);
+          else if (data && data.memory_rejected) addMemoryRejectedNote(bubble);
         },
-      }
+      },
+      controller.signal
     );
   } catch (err) {
-    bubble.className = "bubble error";
-    bubble.textContent = err.message;
+    if (err && err.name === "AbortError") {
+      // 已经流出来的内容保留，末尾补一句"已停止"，不把浏览器的中断错误甩给用户
+      const note = '<div class="stopped-note">' + escapeHtml(t("chat.stopped")) + '</div>';
+      if (route === "analysis" && hasAnalysis) {
+        bubble.insertAdjacentHTML("beforeend", note);
+      } else if (route === "analysis") {
+        bubble.className = "bubble";
+        bubble.textContent = t("chat.stopped");
+      } else {
+        bubble.className = "bubble";
+        bubble.innerHTML = (acc ? mdToHtml(acc) : "") + note;
+      }
+    } else {
+      bubble.className = "bubble error";
+      bubble.textContent = err.message;
+    }
   } finally {
     streaming = false;
-    sendEl.disabled = false;
-    // 图片已经进入对话历史，不需要继续挂着；表格保留，方便接着追问
-    if (attachment && attachment.kind === "image") clearPending();
+    currentAbort = null;
+    updateStopButton();
+    // 图片和视频已经进入对话历史，不需要继续挂着；表格保留，方便接着追问
+    if (
+      attachment &&
+      (attachment.kind === "image" || attachment.kind === "video") &&
+      pending === attachment
+    ) {
+      clearPending();
+    }
+    // 当前回答结束后，把排队中的下一条指令接着发出去
+    const next = sendQueue.shift();
+    renderQueueBar();
+    if (next) runMessage(next.text, next.attachment);
   }
 }
+
+// ---------------------------------------------------------------------------
+// 会话列表（左侧历史）
+// ---------------------------------------------------------------------------
+const CONV_KEY = "ada_conversations";
+const MAX_CONVS = 20;
+
+function loadConversations() {
+  try {
+    const list = JSON.parse(localStorage.getItem(CONV_KEY) || "[]");
+    return Array.isArray(list) ? list : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function saveConversations(list) {
+  localStorage.setItem(CONV_KEY, JSON.stringify(list.slice(0, MAX_CONVS)));
+}
+
+function rememberConversation(title) {
+  if (!conversationId) return;
+  const list = loadConversations();
+  let item = list.find((entry) => entry.id === conversationId);
+  const untitled = t("history.untitled");
+  if (!item) {
+    item = { id: conversationId, title: title || untitled, updated: Date.now() };
+    list.unshift(item);
+  } else {
+    if (!item.title || item.title === untitled) item.title = title || item.title;
+    item.updated = Date.now();
+  }
+  saveConversations(list);
+}
+
+// ---------------------------------------------------------------------------
+// 历史对话
+// ---------------------------------------------------------------------------
+function formatWhen(ms) {
+  const diff = Date.now() - Number(ms || 0);
+  if (!Number.isFinite(diff) || diff < 60000) return t("history.now");
+  if (diff < 3600000) return t("history.minutes", { n: Math.floor(diff / 60000) });
+  if (diff < 86400000) return t("history.hours", { n: Math.floor(diff / 3600000) });
+  const date = new Date(Number(ms));
+  const now = new Date();
+  if (date.getFullYear() === now.getFullYear()) {
+    return date.getMonth() + 1 + "/" + date.getDate();
+  }
+  return date.getFullYear() + "/" + (date.getMonth() + 1) + "/" + date.getDate();
+}
+
+async function loadHistoryList() {
+  const list = $("conv-list");
+  list.innerHTML = '<div class="conv-empty">' + escapeHtml(t("history.loading")) + "</div>";
+  try {
+    const resp = await fetch("/api/conversations");
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || t("history.loadFailed"));
+    renderHistoryList(data.conversations || []);
+  } catch (err) {
+    list.innerHTML = '<div class="conv-empty">' + escapeHtml(err.message) + "</div>";
+  }
+}
+
+function renderHistoryList(items) {
+  const list = $("conv-list");
+  if (!items.length) {
+    list.innerHTML = '<div class="conv-empty">' + escapeHtml(t("history.empty")) + "</div>";
+    return;
+  }
+  list.innerHTML = "";
+  items.forEach((item) => {
+    const row = document.createElement("div");
+    row.className = "conv-item" + (item.id === conversationId ? " active" : "");
+    row.dataset.id = item.id;
+    row.title = item.title;
+    row.onclick = () => openConversation(item.id);
+
+    const title = document.createElement("span");
+    title.className = "title";
+    title.textContent = item.title || t("history.untitled");
+
+    const when = document.createElement("span");
+    when.className = "when";
+    when.textContent = formatWhen(item.updated);
+
+    const del = document.createElement("button");
+    del.className = "del";
+    del.title = t("history.deleteTitle");
+    del.textContent = "×";
+    del.onclick = (event) => {
+      event.stopPropagation();
+      deleteConversation(item.id);
+    };
+
+    row.append(title, when, del);
+    list.appendChild(row);
+  });
+}
+
+$("history-toggle").onclick = async () => {
+  const list = $("conv-list");
+  const open = list.hidden;
+  list.hidden = !open;
+  $("history-toggle").setAttribute("aria-expanded", open ? "true" : "false");
+  if (open) await loadHistoryList();
+};
+
+async function openConversation(id) {
+  if (streaming) return;
+  $("conv-list").hidden = true;
+  $("history-toggle").setAttribute("aria-expanded", "false");
+  if (id !== conversationId) {
+    conversationId = id;
+    localStorage.setItem("chatConversationId", id);
+    lastAnalysis = null;
+    clearPending();
+    messagesEl.innerHTML = "";
+    await loadConversation();
+    if (conversationId !== id) resetChat(); // 会话已被删除或读取失败
+  }
+  showPage("analysis");
+  inputEl.focus();
+}
+
+async function deleteConversation(id) {
+  if (streaming) return;
+  if (!confirm(t("history.deleteConfirm"))) return;
+  try {
+    const resp = await fetch("/api/chat/" + id, { method: "DELETE" });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || t("history.deleteFailed"));
+    saveConversations(loadConversations().filter((item) => item.id !== id));
+    if (id === conversationId) resetChat();
+    await loadHistoryList();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 页面切换
+// ---------------------------------------------------------------------------
+const pageContent = $("page-content");
+const chatView = $("chat-view");
+const composer = $("composer");
+
+function showPage(key) {
+  currentPage = key;
+  setNav(false);
+  document.querySelectorAll(".menu-item").forEach((item) => {
+    item.classList.toggle("active", item.dataset.page === key);
+  });
+  const analysis = key === "analysis";
+  chatView.hidden = !analysis;
+  composer.hidden = !analysis;
+  pageContent.hidden = analysis;
+  if (analysis) {
+    scrollDown();
+    setTimeout(() => inputEl.focus(), 0);
+  } else {
+    renderPage(key);
+  }
+}
+
+document.querySelectorAll(".menu-item").forEach((item) => {
+  item.onclick = () => showPage(item.dataset.page);
+});
+$("model-pill").onclick = () => showPage("models");
+
+// 窄屏把侧栏收成抽屉：点遮罩、Esc、切页或放大窗口都会自动关掉
+function setNav(open) {
+  document.body.classList.toggle("nav-open", !!open);
+  $("nav-backdrop").hidden = !open;
+}
+
+$("nav-toggle").onclick = () => setNav(!document.body.classList.contains("nav-open"));
+$("nav-backdrop").onclick = () => setNav(false);
+addEventListener("keydown", (event) => {
+  if (event.key === "Escape") setNav(false);
+});
+addEventListener("resize", () => {
+  if (innerWidth > 860) setNav(false);
+});
+
+function renderPage(key) {
+  if (key === "home") renderHome();
+  else if (key === "datasets") renderDatasetsPage();
+  else if (key === "tables") renderTablesPage();
+  else if (key === "models") renderModelsPage();
+  else if (key === "settings") renderSettingsPage();
+}
+
+function renderHome() {
+  const datasets = getDatasets();
+  const conversations = loadConversations();
+  const steps = lastAnalysis && lastAnalysis.steps ? lastAnalysis.steps.length : 0;
+  const hasData = datasets.length > 0 || conversations.length > 0 || steps > 0;
+  const banner =
+    '<div class="welcome-banner">' +
+    '<div class="banner-main">' +
+    '<div class="eyebrow">' + escapeHtml(t("home.eyebrow")) + '</div>' +
+    '<h1>' + escapeHtml(t("home.welcome")) + '</h1>' +
+    '<p>' + escapeHtml(t("home.sub")) + '</p>' +
+    '</div></div>';
+  const body = hasData
+    ? '<div class="stat-grid">' +
+      '<div class="stat"><div class="num">' + conversations.length + '</div><div class="lbl">' + escapeHtml(t("home.statConv")) + '</div></div>' +
+      '<div class="stat"><div class="num">' + datasets.length + '</div><div class="lbl">' + escapeHtml(t("home.statData")) + '</div></div>' +
+      '<div class="stat"><div class="num">' + steps + '</div><div class="lbl">' + escapeHtml(t("home.statSteps")) + '</div></div>' +
+      '</div>' +
+      '<div class="panel"><div class="actions" style="margin-top:0">' +
+      '<button class="btn primary" id="home-new">' + escapeHtml(t("home.newAnalysis")) + '</button>' +
+      '<button class="btn" id="home-upload">' + escapeHtml(t("home.upload")) + '</button>' +
+      '</div></div>'
+    : '<div class="panel"><div class="actions" style="margin-top:0">' +
+      '<button class="btn primary" id="home-upload">' + escapeHtml(t("home.upload")) + '</button>' +
+      '<button class="btn" id="home-new">' + escapeHtml(t("home.newChat")) + '</button>' +
+      '</div></div>';
+  pageContent.innerHTML = '<div class="page-wrap">' + banner + body + '</div>';
+  $("home-new").onclick = () => $("new-chat").click();
+  $("home-upload").onclick = () => $("file").click();
+}
+
+function renderSettingsPage() {
+  const themeButtons = [
+    { value: "dark", label: t("settings.dark") },
+    { value: "light", label: t("settings.light") },
+    { value: "system", label: t("settings.system") },
+    { value: "time", label: t("settings.time") },
+  ].map((item) =>
+    '<button data-theme="' + item.value + '" class="' + (settings.theme === item.value ? "on" : "") + '">' +
+    escapeHtml(item.label) + "</button>"
+  ).join("");
+  const langButtons = [["zh", "中文"], ["en", "English"]].map(([value, label]) =>
+    '<button data-lang="' + value + '" class="' + (settings.lang === value ? "on" : "") + '">' +
+    label + "</button>"
+  ).join("");
+
+  pageContent.innerHTML =
+    '<div class="page-wrap">' +
+    '<div class="panel">' +
+    '<div class="panel-head"><h3>' + escapeHtml(t("settings.appearance")) + '</h3>' +
+    '<span class="sub">' + escapeHtml(t("settings.local")) + '</span></div>' +
+    '<div class="setting-row">' +
+    '<div class="setting-main"><b>' + escapeHtml(t("settings.theme")) + '</b>' +
+    '<span>' + escapeHtml(t("settings.themeSub")) + '</span></div>' +
+    '<div class="segmented" id="theme-seg">' + themeButtons + '</div>' +
+    '</div>' +
+    '<div class="setting-row">' +
+    '<div class="setting-main"><b>' + escapeHtml(t("settings.language")) + '</b>' +
+    '<span>' + escapeHtml(t("settings.languageSub")) + '</span></div>' +
+    '<div class="segmented" id="lang-seg">' + langButtons + '</div>' +
+    '</div>' +
+    '</div>' +
+    '<div class="panel">' +
+    '<div class="panel-head"><h3>' + escapeHtml(t("settings.chatPrefs")) + '</h3></div>' +
+    '<div class="setting-row">' +
+    '<div class="setting-main"><b>' + escapeHtml(t("settings.trace")) + '</b>' +
+    '<span>' + escapeHtml(t("settings.traceSub")) + '</span></div>' +
+    '<label class="switch"><input type="checkbox" id="set-trace"' + (settings.showTrace ? " checked" : "") + '><span></span></label>' +
+    '</div>' +
+    '<div class="setting-row">' +
+    '<div class="setting-main"><b>' + escapeHtml(t("settings.autoscroll")) + '</b>' +
+    '<span>' + escapeHtml(t("settings.autoscrollSub")) + '</span></div>' +
+    '<label class="switch"><input type="checkbox" id="set-scroll"' + (settings.autoScroll ? " checked" : "") + '><span></span></label>' +
+    '</div>' +
+    '</div>' +
+    '<div class="panel">' +
+    '<div class="panel-head"><div><h3>' + escapeHtml(t("settings.memory")) + '</h3>' +
+    '<div class="sub">' + escapeHtml(t("settings.memorySub")) + '</div></div>' +
+    '<span class="sub" id="memory-count"></span></div>' +
+    '<div id="memory-list"><div class="empty">' + escapeHtml(t("memory.loading")) + '</div></div>' +
+    '<div class="memory-add"><div class="field">' +
+    '<input id="memory-input" maxlength="200" placeholder="' + escapeHtml(t("memory.placeholder")) + '"></div>' +
+    '<button class="btn primary" id="memory-add">' + escapeHtml(t("memory.add")) + '</button></div>' +
+    '</div>' +
+    '<div class="panel">' +
+    '<div class="panel-head"><h3>' + escapeHtml(t("settings.about")) + '</h3></div>' +
+    '<div class="about-kv"><b>' + escapeHtml(t("settings.aboutName")) + '</b>' +
+    '<span>' + escapeHtml(t("settings.aboutStack")) + '</span>' +
+    '<span>' + escapeHtml(t("settings.aboutPrivacy")) + '</span></div>' +
+    '<div class="actions"><button class="btn danger" id="set-reset">' + escapeHtml(t("settings.reset")) + '</button></div>' +
+    '</div></div>';
+
+  pageContent.querySelectorAll("#theme-seg button").forEach((button) => {
+    button.onclick = () => saveSettings({ theme: button.dataset.theme });
+  });
+  pageContent.querySelectorAll("#lang-seg button").forEach((button) => {
+    button.onclick = () => {
+      if (settings.lang === button.dataset.lang) return;
+      saveSettings({ lang: button.dataset.lang });
+      reloadChat();
+    };
+  });
+  $("set-trace").onchange = (event) => {
+    saveSettings({ showTrace: event.target.checked });
+    reloadChat();
+  };
+  $("set-scroll").onchange = (event) => saveSettings({ autoScroll: event.target.checked });
+  $("set-reset").onclick = () => {
+    if (!confirm(t("settings.resetConfirm"))) return;
+    saveSettings(Object.assign({}, DEFAULT_SETTINGS));
+    reloadChat();
+  };
+  $("memory-add").onclick = addMemoryFromPanel;
+  $("memory-input").addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.isComposing) {
+      event.preventDefault();
+      addMemoryFromPanel();
+    }
+  });
+  loadMemoryPanel();
+}
+
+async function loadMemoryPanel() {
+  const list = $("memory-list");
+  if (!list) return;
+  try {
+    const resp = await fetch("/api/memory");
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || t("memory.loadFailed"));
+    renderMemoryList(data.memories || []);
+  } catch (err) {
+    if ($("memory-list")) {
+      $("memory-list").innerHTML =
+        '<div class="empty">' + escapeHtml(err.message) + '</div>';
+    }
+  }
+}
+
+function renderMemoryList(memories) {
+  const list = $("memory-list");
+  if (!list) return;
+  if ($("memory-count")) $("memory-count").textContent = t("memory.count", { n: memories.length });
+  if (!memories.length) {
+    list.innerHTML = '<div class="empty">' + escapeHtml(t("memory.empty")) + '</div>';
+    return;
+  }
+  list.innerHTML = memories.map((item) =>
+    '<div class="row-line">' +
+    '<div class="grow" style="white-space:normal; line-height:1.5">' + escapeHtml(item.text || "") + '</div>' +
+    '<button class="btn danger" data-memory-del="' + escapeHtml(item.id) + '">' + escapeHtml(t("memory.delete")) + '</button>' +
+    '</div>'
+  ).join("");
+  list.querySelectorAll("[data-memory-del]").forEach((button) => {
+    button.onclick = () => deleteMemoryItem(button.dataset.memoryDel);
+  });
+}
+
+async function addMemoryFromPanel() {
+  const input = $("memory-input");
+  const text = input.value.trim();
+  if (!text) return;
+  try {
+    const resp = await fetch("/api/memory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || t("memory.addFailed"));
+    input.value = "";
+    await loadMemoryPanel();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function deleteMemoryItem(id) {
+  if (!confirm(t("memory.deleteConfirm"))) return;
+  try {
+    const resp = await fetch("/api/memory/" + id, { method: "DELETE" });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || t("memory.loadFailed"));
+    await loadMemoryPanel();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+function renderDatasetsPage() {
+  const datasets = getDatasets();
+  const rows = datasets.map((item) => {
+    const size = item.kind === "video"
+      ? t("datasets.frames", { n: item.frameCount || 0 })
+      : t("datasets.tables", { n: item.tableCount || (item.tables || []).length });
+    return (
+      '<div class="row-line">' +
+      '<div class="grow">' + escapeHtml(item.filename || "") + '</div>' +
+      '<span class="dim">' + escapeHtml(size) + '</span>' +
+      '<span class="dim">' + escapeHtml(item.format || "") + '</span>' +
+      '<button class="btn" data-use="' + escapeHtml(item.dataset_id) + '">' + escapeHtml(t("datasets.load")) + '</button>' +
+      '<button class="btn danger" data-del="' + escapeHtml(item.dataset_id) + '">' + escapeHtml(t("datasets.delete")) + '</button>' +
+      '</div>'
+    );
+  }).join("");
+  pageContent.innerHTML =
+    '<div class="page-wrap">' +
+    '<div class="panel">' +
+    '<div class="panel-head"><h3>' + escapeHtml(t("datasets.count", { n: datasets.length })) + '</h3>' +
+    '<button class="btn primary" id="ds-upload">' + escapeHtml(t("home.upload")) + '</button></div>' +
+    (datasets.length ? rows : '<div class="empty">' + escapeHtml(t("datasets.empty")) + '</div>') +
+    '</div></div>';
+  $("ds-upload").onclick = () => $("file").click();
+  pageContent.querySelectorAll("[data-use]").forEach((button) => {
+    button.onclick = () => {
+      const item = getDatasets().find((entry) => entry.dataset_id === button.dataset.use);
+      if (!item) return;
+      const frames = item.frames || [];
+      pending = {
+        dataset_id: item.dataset_id,
+        kind: item.kind || "table",
+        filename: item.filename,
+        tableCount: item.tableCount || (item.tables || []).length,
+        tables: item.tables || [],
+        frameCount: item.frameCount || 0,
+        duration: item.duration || 0,
+        frames: frames,
+        previewUrl: frames.length ? frames[0] : null,
+        analyzeImage: false,
+      };
+      renderAttachment();
+      showPage("analysis");
+    };
+  });
+  pageContent.querySelectorAll("[data-del]").forEach((button) => {
+    button.onclick = async () => {
+      const id = button.dataset.del;
+      if (!confirm(t("datasets.deleteConfirm"))) return;
+      try {
+        const resp = await fetch("/api/datasets/" + encodeURIComponent(id), {
+          method: "DELETE",
+        });
+        // 404 表示服务端已经没有这份数据，本地记录也一并清掉
+        if (!resp.ok && resp.status !== 404) {
+          const data = await resp.json().catch(() => ({}));
+          throw new Error(data.detail || t("datasets.deleteFailed"));
+        }
+      } catch (err) {
+        alert(err.message);
+        return;
+      }
+      saveDatasets(getDatasets().filter((entry) => entry.dataset_id !== id));
+      if (pending && pending.dataset_id === id) clearPending();
+      renderDatasetsPage();
+    };
+  });
+}
+
+function renderTablesPage() {
+  const dataset = activeDataset();
+  if (!dataset || !(dataset.tables || []).length) {
+    const video = dataset && dataset.kind === "video";
+    pageContent.innerHTML =
+      '<div class="page-wrap"><div class="panel">' +
+      '<div class="panel-head"><h3>' + escapeHtml(t(video ? "tables.videoTitle" : "tables.noneTitle")) + '</h3></div>' +
+      '<div class="empty">' + escapeHtml(video
+        ? t("tables.videoBody", { n: dataset.frameCount || 8 })
+        : t("tables.noneBody")) + '</div>' +
+      '<div class="actions"><button class="btn" id="tb-go">' +
+      escapeHtml(t(video ? "tables.goChat" : "tables.goDatasets")) + '</button></div></div></div>';
+    $("tb-go").onclick = () => showPage(video ? "analysis" : "datasets");
+    return;
+  }
+  const blocks = dataset.tables.map((table) =>
+    '<div class="table-block"><h4>' + escapeHtml(table.name) +
+    ' <span class="dim">' + escapeHtml(t("tables.rows", { n: table.rows })) + ' · ' +
+    escapeHtml(t("tables.cols", { n: table.columns.length })) + '</span></h4>' +
+    '<div class="table-cols">' + table.columns.map(escapeHtml).join(escapeHtml(t("tables.colSep"))) + '</div></div>'
+  ).join("");
+  pageContent.innerHTML =
+    '<div class="page-wrap"><div class="panel">' +
+    '<div class="panel-head"><h3>' + escapeHtml(dataset.filename || "") + '</h3>' +
+    '<span class="sub">' + escapeHtml(t("tables.tableCount", { n: dataset.tables.length })) + '</span></div>' +
+    blocks + '</div></div>';
+}
+
+let providersCache = [];
+
+function providerFormHtml() {
+  return (
+    '<div class="field"><label>' + escapeHtml(t("models.name")) + '</label><input id="pv-name" placeholder="' + escapeHtml(t("models.namePh")) + '"></div>' +
+    '<div class="field"><label>' + escapeHtml(t("models.base")) + '</label><input id="pv-base" placeholder="https://api.deepseek.com"></div>' +
+    '<div class="field"><label>' + escapeHtml(t("models.key")) + '</label><input id="pv-key" type="password" placeholder="sk-..."></div>' +
+    '<div class="field"><label>' + escapeHtml(t("models.model")) + '</label><input id="pv-model" placeholder="deepseek-flash"></div>' +
+    '<div class="field"><label>' + escapeHtml(t("models.vbase")) + '</label><input id="pv-vbase" placeholder="https://open.bigmodel.cn/api/paas/v4"></div>' +
+    '<div class="field"><label>' + escapeHtml(t("models.vkey")) + '</label><input id="pv-vkey" type="password" placeholder="' + escapeHtml(t("models.vkeyPh")) + '"></div>' +
+    '<div class="field"><label>' + escapeHtml(t("models.vmodel")) + '</label><input id="pv-vmodel" placeholder="glm-4.6v-flash"></div>' +
+    '<div class="actions"><button class="btn primary" id="pv-save">' + escapeHtml(t("models.save")) + '</button>' +
+    '<button class="btn" id="pv-cancel">' + escapeHtml(t("models.cancel")) + '</button>' +
+    '<span id="pv-status" style="color:var(--muted);font-size:12.5px"></span></div>'
+  );
+}
+
+async function renderModelsPage() {
+  pageContent.innerHTML =
+    '<div class="page-wrap"><div class="panel">' +
+    '<div class="panel-head"><div><h3>' + escapeHtml(t("models.presets")) + '</h3>' +
+    '<div class="sub" id="provider-summary">' + escapeHtml(t("models.loading")) + '</div></div>' +
+    '<button class="btn primary" id="provider-add">' + escapeHtml(t("models.add")) + '</button></div>' +
+    '<div class="preset-grid" id="provider-presets"></div></div>' +
+    '<div id="provider-list"><div class="panel"><div class="empty">' + escapeHtml(t("models.loading")) + '</div></div></div>' +
+    '<div class="panel" id="provider-panel" hidden>' +
+    '<h3 id="provider-panel-title">' + escapeHtml(t("models.addTitle")) + '</h3>' + providerFormHtml() + '</div></div>';
+  $("provider-add").onclick = () => openProviderForm(null);
+  $("pv-cancel").onclick = () => { $("provider-panel").hidden = true; };
+  $("pv-save").onclick = saveProvider;
+  renderPresets();
+  try {
+    const resp = await fetch("/api/providers");
+    if (!resp.ok) throw new Error(t("models.readFailed"));
+    renderProviderList(await resp.json());
+  } catch (err) {
+    $("provider-list").innerHTML =
+      '<div class="panel"><div class="empty">' + escapeHtml(err.message) + '</div></div>';
+  }
+}
+
+function renderPresets() {
+  const box = $("provider-presets");
+  box.innerHTML = PROVIDER_PRESETS.map((preset, index) =>
+    '<button class="preset" data-preset="' + index + '">' +
+    '<b>' + escapeHtml(preset.name) + '</b>' +
+    '<span>' + escapeHtml(preset.model) + '</span></button>'
+  ).join("");
+  box.querySelectorAll("[data-preset]").forEach((button) => {
+    button.onclick = () => {
+      const preset = PROVIDER_PRESETS[Number(button.dataset.preset)];
+      openProviderForm(null);
+      $("pv-name").value = preset.name;
+      $("pv-base").value = preset.base_url;
+      $("pv-model").value = preset.model;
+      $("pv-vbase").value = preset.vision_base_url || "";
+      $("pv-vmodel").value = preset.vision_model || "";
+      $("pv-key").focus();
+      $("provider-panel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    };
+  });
+}
+
+function renderProviderList(data) {
+  providersCache = data.providers || [];
+  $("provider-summary").textContent = data.current
+    ? t("models.current", { name: data.current.name, model: data.current.model })
+    : "";
+  const list = $("provider-list");
+  if (!providersCache.length) {
+    list.innerHTML =
+      '<div class="panel"><div class="empty">' + escapeHtml(t("models.empty")) + '</div></div>';
+    return;
+  }
+  list.innerHTML = providersCache.map((provider) =>
+    '<div class="provider-card' + (provider.id === data.active ? " active" : "") + '">' +
+    '<div class="provider-main">' +
+    '<div class="provider-name">' + escapeHtml(provider.name) +
+    (provider.id === data.active ? ' <span class="tag">' + escapeHtml(t("models.currentTag")) + '</span>' : "") + '</div>' +
+    '<div class="dim">' + escapeHtml(provider.base_url) + ' · ' + escapeHtml(provider.model) + '</div>' +
+    '<div class="dim">' + escapeHtml(t("models.keyLine", {
+      state: t(provider.has_api_key ? "models.keySet" : "models.keyUnset"),
+      vision: provider.vision_model ? provider.vision_model : t("models.notSet"),
+    })) + '</div>' +
+    '</div>' +
+    '<div class="actions" style="margin-top:0">' +
+    (provider.id === data.active ? "" : '<button class="btn" data-activate="' + provider.id + '">' + escapeHtml(t("models.activate")) + '</button>') +
+    '<button class="btn" data-edit="' + provider.id + '">' + escapeHtml(t("models.edit")) + '</button>' +
+    '<button class="btn danger" data-remove="' + provider.id + '">' + escapeHtml(t("models.delete")) + '</button>' +
+    '</div></div>'
+  ).join("");
+  list.querySelectorAll("[data-activate]").forEach((button) => {
+    button.onclick = () => activateProvider(button.dataset.activate);
+  });
+  list.querySelectorAll("[data-edit]").forEach((button) => {
+    button.onclick = () => {
+      const provider = providersCache.find((item) => item.id === button.dataset.edit);
+      if (provider) openProviderForm(provider);
+    };
+  });
+  list.querySelectorAll("[data-remove]").forEach((button) => {
+    button.onclick = () => removeProvider(button.dataset.remove);
+  });
+  if (data.current) updateProviderLabel(data.current);
+  else refreshModelPill();
+}
+
+function openProviderForm(provider) {
+  $("provider-panel").hidden = false;
+  $("provider-panel-title").textContent = t(provider ? "models.editTitle" : "models.addTitle");
+  $("pv-name").value = provider ? provider.name : "";
+  $("pv-base").value = provider ? provider.base_url : "";
+  $("pv-model").value = provider ? provider.model : "";
+  $("pv-vbase").value = provider ? provider.vision_base_url : "";
+  $("pv-vmodel").value = provider ? provider.vision_model : "";
+  $("pv-key").value = "";
+  $("pv-vkey").value = "";
+  $("pv-status").textContent = "";
+  $("provider-panel").dataset.editing = provider ? provider.id : "";
+  $("pv-name").focus();
+}
+
+async function saveProvider() {
+  const status = $("pv-status");
+  const editing = $("provider-panel").dataset.editing;
+  const payload = {
+    name: $("pv-name").value.trim(),
+    base_url: $("pv-base").value.trim(),
+    api_key: $("pv-key").value,
+    model: $("pv-model").value.trim(),
+    vision_base_url: $("pv-vbase").value.trim(),
+    vision_model: $("pv-vmodel").value.trim(),
+    vision_api_key: $("pv-vkey").value,
+  };
+  if (!payload.name || !payload.base_url || !payload.model) {
+    status.textContent = t("models.required");
+    return;
+  }
+  try {
+    const resp = await fetch(editing ? "/api/providers/" + editing : "/api/providers", {
+      method: editing ? "PUT" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || t("models.saveFailed"));
+    $("provider-panel").hidden = true;
+    renderProviderList(data);
+  } catch (err) {
+    status.textContent = err.message;
+  }
+}
+
+async function activateProvider(id) {
+  try {
+    const resp = await fetch("/api/providers/" + id + "/activate", { method: "POST" });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || t("models.activateFailed"));
+    renderProviderList(data);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function removeProvider(id) {
+  const provider = providersCache.find((item) => item.id === id);
+  if (!confirm(t("models.deleteConfirm", { name: provider ? provider.name : id }))) return;
+  try {
+    const resp = await fetch("/api/providers/" + id, { method: "DELETE" });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || t("models.deleteFailed"));
+    renderProviderList(data);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+let modelState = { name: "…", tag: "", unavailable: false };
+
+function modelTagLabel(tag) {
+  if (tag === "vision") return t("model.vision");
+  if (tag === "nokey") return t("model.noKey");
+  return "";
+}
+
+function renderModelLabels() {
+  const name = modelState.unavailable
+    ? t("model.unavailable")
+    : (modelState.name || t("model.unconfigured"));
+  const tagText = modelTagLabel(modelState.tag);
+  $("model-pill-name").textContent = name;
+  $("model-pill-tag").textContent = tagText;
+  $("model-pill").title = t("model.pillTitle", { name: name + (tagText ? " · " + tagText : "") });
+  $("composer-model").textContent = name;
+}
+
+function setModelPill(name, tag) {
+  modelState = { name: name || "", tag: tag || "", unavailable: false };
+  renderModelLabels();
+}
+
+function setModelUnavailable() {
+  modelState = { name: "", tag: "", unavailable: true };
+  renderModelLabels();
+}
+
+function updateProviderLabel(provider) {
+  setModelPill(provider.model, provider.vision_model ? "vision" : "");
+}
+
+async function refreshModelPill() {
+  try {
+    const resp = await fetch("/api/health");
+    if (!resp.ok) throw new Error();
+    const data = await resp.json();
+    const tag = !data.api_key_configured ? "nokey"
+      : (data.vision_configured ? "vision" : "");
+    setModelPill(data.model, tag);
+  } catch (_) {
+    setModelUnavailable();
+  }
+}
+
+function resetChat() {
+  conversationId = null;
+  localStorage.removeItem("chatConversationId");
+  lastAnalysis = null;
+  sendQueue.length = 0;
+  renderQueueBar();
+  clearPending();
+  messagesEl.innerHTML = '<div id="welcome"><h2>' + escapeHtml(t("welcome.title")) + '</h2></div>';
+  document.querySelectorAll(".conv-item.active").forEach((item) => {
+    item.classList.remove("active");
+  });
+}
+
+$("new-chat").onclick = () => {
+  // 正在分析或还有排队指令时不清空对话，免得把还没发出去的指令丢掉
+  if (streaming || sendQueue.length) {
+    alert(t("chat.busy"));
+    return;
+  }
+  resetChat();
+  showPage("analysis");
+  inputEl.focus();
+};
 
 // ---------------------------------------------------------------------------
 // 历史与初始化
@@ -783,7 +2545,7 @@ async function loadConversation() {
   if (!conversationId) return;
   try {
     const resp = await fetch("/api/chat/" + conversationId);
-    if (!resp.ok) throw new Error("会话不存在");
+    if (!resp.ok) throw new Error(t("chat.sessionGone"));
     const data = await resp.json();
     if (!data.messages || !data.messages.length) return;
     hideWelcome();
@@ -794,6 +2556,7 @@ async function loadConversation() {
           : null;
         addUserBubble(message.text, null, message.image_urls, table);
       } else if (message.kind === "analysis" && message.analysis) {
+        lastAnalysis = message.analysis;
         const bubble = addBotBubble();
         renderAnalysis(bubble, message.analysis);
       } else {
@@ -807,127 +2570,20 @@ async function loadConversation() {
   }
 }
 
-$("new-chat").onclick = () => {
-  conversationId = null;
-  localStorage.removeItem("chatConversationId");
-  clearPending();
-  messagesEl.innerHTML = "";
-  const welcome = document.createElement("div");
-  welcome.id = "welcome";
-  welcome.innerHTML =
-    '<h2>聊天，或者让我算数</h2>' +
-    "<p>普通问题直接聊；上传表格后我会写 pandas 代码算给你看；也可以发截图或照片让我读图。</p>" +
-    '<div class="examples">' +
-    EXAMPLES.map((text) => '<span class="chip">' + escapeHtml(text) + "</span>").join("") +
-    "</div>";
-  messagesEl.appendChild(welcome);
-  bindExamples();
-};
-
-// ---------------------------------------------------------------------------
-// 长期记忆
-// ---------------------------------------------------------------------------
-const memoryMask = $("memory-mask");
-
-$("memory-btn").onclick = () => {
-  memoryMask.hidden = false;
-  refreshMemory();
-};
-$("memory-close").onclick = () => { memoryMask.hidden = true; };
-memoryMask.onclick = (event) => {
-  if (event.target === memoryMask) memoryMask.hidden = true;
-};
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !memoryMask.hidden) memoryMask.hidden = true;
-});
-$("memory-add").onclick = addMemory;
-$("memory-input").addEventListener("keydown", (event) => {
-  if (event.key === "Enter") {
-    event.preventDefault();
-    addMemory();
-  }
-});
-
-async function refreshMemory() {
-  const list = $("memory-list");
-  list.innerHTML = '<li class="memory-empty">加载中…</li>';
-  try {
-    const resp = await fetch("/api/memory");
-    const data = await resp.json();
-    renderMemory(data.memories || []);
-  } catch (err) {
-    list.innerHTML =
-      '<li class="memory-empty">读取失败：' + escapeHtml(err.message) + "</li>";
-  }
+// 改语言或轨迹显示后，重新渲染当前会话，让已有气泡也跟着变
+async function reloadChat() {
+  const welcome = document.querySelector("#welcome h2");
+  if (welcome) welcome.textContent = t("welcome.title");
+  if (!conversationId || streaming) return;
+  messagesEl.innerHTML = '<div id="welcome"><h2>' + escapeHtml(t("welcome.title")) + '</h2></div>';
+  await loadConversation();
 }
 
-function renderMemory(items) {
-  const list = $("memory-list");
-  if (!items.length) {
-    list.innerHTML =
-      '<li class="memory-empty">还没有记忆。说“记住……”或者在上面手动添加。</li>';
-    return;
-  }
-  list.innerHTML = "";
-  items.forEach((item) => {
-    const li = document.createElement("li");
-    const text = document.createElement("span");
-    text.className = "text";
-    text.textContent = item.text;
-    const del = document.createElement("button");
-    del.className = "del";
-    del.textContent = "删除";
-    del.onclick = () => removeMemory(item.id);
-    li.append(text, del);
-    list.appendChild(li);
-  });
-}
+refreshModelPill();
 
-async function addMemory() {
-  const input = $("memory-input");
-  const text = input.value.trim();
-  if (!text) return;
-  try {
-    const resp = await fetch("/api/memory", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
-    });
-    const data = await resp.json();
-    if (!resp.ok) throw new Error(data.detail || "添加失败");
-    input.value = "";
-    refreshMemory();
-  } catch (err) {
-    alert(err.message);
-  }
-}
-
-async function removeMemory(id) {
-  const resp = await fetch("/api/memory/" + id, { method: "DELETE" });
-  if (resp.ok) refreshMemory();
-}
-
-function bindExamples() {
-  document.querySelectorAll("#welcome .chip").forEach((chip) => {
-    chip.onclick = () => {
-      inputEl.value = chip.textContent;
-      inputEl.focus();
-      autoGrow();
-    };
-  });
-}
-bindExamples();
-
-fetch("/api/health")
-  .then((resp) => resp.json())
-  .then((data) => {
-    const parts = [data.model];
-    if (data.vision_configured) parts.push(data.vision_model);
-    $("model-badge").textContent = parts.join(" + ") + (data.api_key_configured ? "" : "（未配置文本密钥）");
-  })
-  .catch(() => { $("model-badge").textContent = "服务不可用"; });
-
-loadConversation();
+applySettings();
+setInterval(tickClock, 1000);
+boot();
 </script>
 </body>
 </html>

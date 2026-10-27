@@ -13,6 +13,12 @@ _NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?")
 _DATE_RE = re.compile(r"(\d{4})\s*[-/年.]\s*(\d{1,2})\s*[-/月.]\s*(\d{1,2})")
 _MONTH_RE = re.compile(r"(\d{4})\s*[-/年.]\s*(\d{1,2})")
 _SPLIT_RE = re.compile(r"[、,，;；/|\n]+")
+_NUMERIC_RE = re.compile(r"^-?\d+(?:\.\d+)?$")
+# "不是上海 / 并非北京 / 不属于华东" 里的答案不是答案本身
+_NEGATION_RE = re.compile(
+    r"(?:不是|并不是|并非|不属于|不包括|没有|不对|而非|not|isn't|is not|aren't)\s*$",
+    re.IGNORECASE,
+)
 
 _PUNCT = " \t\r\n　\"'“”‘’《》()（）【】[]{}·.。,，:：;；!！?？"
 
@@ -51,14 +57,53 @@ def parse_date(text: str) -> str | None:
     return None
 
 
+def _is_negated(text: str, index: int) -> bool:
+    """匹配位置前面紧挨着否定词时，这个匹配不算正面回答。"""
+    return bool(_NEGATION_RE.search(text[max(0, index - 10):index]))
+
+
+def _contains(text: str, needle: str) -> bool:
+    """needle 是否以肯定形式出现在 text 里（跳过"不是 X"这种提及）。"""
+    start = 0
+    while True:
+        index = text.find(needle, start)
+        if index < 0:
+            return False
+        if not _is_negated(text, index):
+            return True
+        start = index + len(needle)
+
+
+def _numbers(answer: str) -> tuple[str, list[tuple[float, int]]]:
+    """取出所有数字和它们在清洗后文本里的位置。"""
+    cleaned = (
+        str(answer)
+        .replace(",", "")
+        .replace("，", "")
+        .replace(" ", "")
+        .replace("　", "")
+    )
+    values: list[tuple[float, int]] = []
+    for match in _NUMBER_RE.finditer(cleaned):
+        try:
+            values.append((float(match.group(0)), match.start()))
+        except ValueError:
+            continue
+    return cleaned, values
+
+
 def _check_number(answer: str, expected: float, tol: float) -> bool:
-    value = parse_number(answer)
-    if value is None:
+    cleaned, values = _numbers(answer)
+    if not values:
         return False
-    # 百分比场景：标准答案是 32.5，模型写了 0.325
-    if abs(expected) > 1.0 and abs(value) <= 1.0:
-        value *= 100.0
-    return abs(value - expected) <= max(tol, abs(expected) * 1e-6)
+    limit = max(tol, abs(expected) * 1e-6)
+    for value, index in values:
+        # 百分比场景：标准答案是 32.5，模型写了 0.325
+        if abs(expected) > 1.0 and abs(value) <= 1.0:
+            value *= 100.0
+        if abs(value - expected) <= limit and not _is_negated(cleaned, index):
+            return True
+    return False
 
 
 def _check_list(answer: str, expected: list, tol: float) -> bool:
@@ -71,7 +116,14 @@ def _check_list(answer: str, expected: list, tol: float) -> bool:
 
     # 每一项都必须出现在某个分片（或整句）里
     for item in expected_norm:
-        if not any(item in token or token in item for token in tokens) and item not in joined:
+        if _NUMERIC_RE.match(item):
+            # 数字必须整体相等："1" 不能命中 "10"，也不能靠子串蒙混
+            if not any(parse_number(token) == float(item) for token in tokens):
+                return False
+        elif not (
+            any(_contains(token, item) or _contains(item, token) for token in tokens)
+            or _contains(joined, item)
+        ):
             return False
 
     # 分片数量不该明显多于期望项，防止"把整段话当答案"蒙混过关
@@ -87,8 +139,9 @@ def _check_text(answer: str, expected: str) -> bool:
         return False
     if answer_norm == expected_norm:
         return True
-    # "最高的城市是上海。" 这类带上下文的回答也算对
-    return expected_norm in answer_norm
+    # "最高的城市是上海。" 这类带上下文的回答也算对；
+    # 但 "不是上海" 只是提到了答案，不算答对
+    return _contains(answer_norm, expected_norm)
 
 
 def check(

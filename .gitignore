@@ -21,7 +21,8 @@ runs/
 eval/results/*
 !eval/results/.gitkeep
 
-# ---- 编辑器 / 系统 ----
+# ---- 临时脚本 / 编辑器 / 系统 ----
+.tmp/
 .vscode/
 .idea/
 .DS_Store

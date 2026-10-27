@@ -15,9 +15,13 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+
+# 和会话文件一样是读改写；两个「记住……」同时到达时不能丢其中一条。
+_WRITE_LOCK = threading.Lock()
 
 MAX_MEMORIES = 100
 MAX_MEMORY_CHARS = 200
@@ -80,26 +84,33 @@ class MemoryStore:
         if any(token in fact.lower() for token in _SENSITIVE):
             return None
 
-        memories = self.load()
-        if any(item["text"] == fact for item in memories):
-            return None
+        with _WRITE_LOCK:
+            memories = self.load()
+            if any(item["text"] == fact for item in memories):
+                return None
 
-        record = {
-            "id": uuid.uuid4().hex,
-            "text": fact,
-            "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        }
-        memories.append(record)
-        self._write(memories[-MAX_MEMORIES:])
-        return record
+            record = {
+                "id": uuid.uuid4().hex,
+                "text": fact,
+                "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            }
+            memories.append(record)
+            self._write(memories[-MAX_MEMORIES:])
+            return record
+
+    def has(self, text: str) -> bool:
+        """这条事实是否已经在库里（用于区分“重复”和“被拒绝”）。"""
+        fact = _normalize(text)
+        return any(item["text"] == fact for item in self.load())
 
     def delete(self, memory_id: str) -> bool:
-        memories = self.load()
-        kept = [item for item in memories if item.get("id") != memory_id]
-        if len(kept) == len(memories):
-            return False
-        self._write(kept)
-        return True
+        with _WRITE_LOCK:
+            memories = self.load()
+            kept = [item for item in memories if item.get("id") != memory_id]
+            if len(kept) == len(memories):
+                return False
+            self._write(kept)
+            return True
 
     def render(self, limit: int = RENDER_LIMIT) -> str:
         """拼成一段可直接放进 system prompt 的文字。"""

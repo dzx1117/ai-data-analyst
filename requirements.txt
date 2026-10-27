@@ -12,3 +12,4 @@ python-dotenv>=1.0
 fastapi>=0.115
 uvicorn[standard]>=0.30
 python-multipart>=0.0.9
+imageio-ffmpeg>=0.5  # 视频抽帧用的 ffmpeg 可执行文件

@@ -98,7 +98,12 @@ class VisionClient:
 
     def ask(self, prompt: str, image_path: str | Path) -> tuple[str, dict]:
         """发一张图 + 一段提示，返回 (文本, token 用量)。"""
-        image_url = image_data_uri(image_path)
+        try:
+            image_url = image_data_uri(image_path)
+        except OSError as exc:
+            # 图片可能在上传目录被清理后才被引用；转成 VisionError，
+            # 让调用方按“视觉失败”处理，而不是冒出未捕获的 OSError。
+            raise VisionError(f"读取图片失败：{exc}") from exc
         messages = [
             {
                 "role": "user",
@@ -135,13 +140,21 @@ class VisionClient:
                 f"视觉模型调用失败（已尝试 {tried}）：{last_error}"
             ) from last_error
 
-        message = response.choices[0].message
+        choice = response.choices[0]
+        message = choice.message
         content = message.content
         if isinstance(content, list):  # 少数兼容层返回分段内容
             content = "".join(
                 part.get("text", "") for part in content if isinstance(part, dict)
             )
         text = clean_reply(content or "")
+        if getattr(choice, "finish_reason", None) == "length":
+            # 大表格转写很容易撞上 3000 token 上限；静默截断会让 pandas
+            # 分析半张表，还不如明确报错。
+            raise VisionError(
+                "视觉模型输出达到 3000 token 上限，识别结果可能不完整；"
+                "请把图片裁小或分块后再试。"
+            )
 
         usage = getattr(response, "usage", None)
         tokens = {

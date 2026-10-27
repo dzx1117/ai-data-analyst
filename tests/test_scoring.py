@@ -45,3 +45,23 @@ def test_date_formats():
 def test_none_and_refusal_fail():
     assert not check(None, 1, "number", 0)
     assert not check("无法回答：数据里没有这个字段", 1, "number", 0)
+
+
+def test_negated_text_is_not_a_match():
+    assert not check("最高的城市不是上海。", "上海", "category")
+    assert not check("这并不是北京", "北京", "category")
+    # 否定之后又给出正确说法时，仍应按正确说法判对
+    assert check("不是北京，是上海。", "上海", "category")
+    assert not check("不是 1234.56 元", 1234.56, "number", 0.01)
+    assert check("不是 1200 元，是 1234.56 元", 1234.56, "number", 0.01)
+
+
+def test_list_numbers_match_whole_tokens_not_substrings():
+    # 曾经 "1" 会命中 "10"
+    assert not check("10", ["1"], "list")
+    assert check("10", ["10"], "list")
+    assert check("上海、10", ["上海", "10"], "list")
+
+
+def test_negated_list_item_is_not_accepted():
+    assert not check("上海、不是北京", ["上海", "北京"], "list")

@@ -1,6 +1,7 @@
 """通用对话：模型路由、流式输出、历史组装与会话存储。"""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 
 import server.main as main_module
 from app.chat import (
+    MAX_HISTORY_IMAGES,
     ChatClient,
     ChatError,
     ConversationNotFound,
@@ -222,6 +224,31 @@ def test_build_messages_encodes_images_as_data_uri(tmp_path):
     assert content[0]["text"] == "这是什么？"
 
 
+def test_build_messages_labels_video_frames(tmp_path):
+    frames = []
+    for index in range(3):
+        image = tmp_path / f"f{index}.png"
+        image.write_bytes(PNG)
+        frames.append(image.name)
+
+    messages = build_messages(
+        [
+            {
+                "role": "user",
+                "text": "视频里有什么？",
+                "images": frames,
+                "dataset": {"filename": "clip.mp4", "kind": "video"},
+            }
+        ],
+        image_dir=tmp_path,
+    )
+
+    content = messages[-1]["content"]
+    assert sum(1 for part in content if part["type"] == "image_url") == 3
+    assert "视频" in content[-1]["text"]
+    assert "3 帧" in content[-1]["text"]
+
+
 def test_build_messages_trims_history_to_recent_turns():
     history = [
         {"role": "user" if i % 2 == 0 else "assistant", "text": f"消息{i}"}
@@ -254,7 +281,7 @@ def test_build_messages_limits_images():
         for part in message["content"]
         if part["type"] == "image_url"
     )
-    assert total <= 4
+    assert total <= MAX_HISTORY_IMAGES
 
 
 # ---------------------------------------------------------------------------
@@ -300,6 +327,18 @@ def test_store_rejects_unknown_conversation(tmp_path):
         store.image_path("0" * 32, "a" * 32 + ".png")
 
 
+def test_store_appends_are_serialized_under_concurrency(tmp_path):
+    # 并发写同一份 messages.json 时，读改写必须串行，否则会丢消息
+    store = ConversationStore(tmp_path)
+    cid = store.create()
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(lambda i: store.append(cid, {"role": "user", "text": f"m{i}"}), range(50)))
+
+    texts = [message["text"] for message in store.load(cid)]
+    assert len(texts) == 50
+    assert set(texts) == {f"m{i}" for i in range(50)}
+
+
 # ---------------------------------------------------------------------------
 # 长期记忆
 # ---------------------------------------------------------------------------
@@ -329,6 +368,13 @@ def test_memory_store_dedupes_and_deletes(tmp_path):
     assert store.load() == []
 
 
+def test_memory_adds_are_serialized_under_concurrency(tmp_path):
+    store = MemoryStore(tmp_path / "memory.json")
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(lambda i: store.add(f"并发事实 {i}"), range(40)))
+    assert len(store.load()) == 40
+
+
 def test_memory_store_refuses_secrets_and_oversized_facts(tmp_path):
     store = MemoryStore(tmp_path / "memory.json")
     assert store.add("我的 API key 是 sk-123") is None
@@ -354,7 +400,16 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(main_module, "_ASK_DIR", tmp_path / "asks")
     monkeypatch.setattr(main_module, "_CHAT_DIR", tmp_path / "chat")
     monkeypatch.setattr(main_module, "_MEMORY_FILE", tmp_path / "memory.json")
-    return TestClient(main_module.app)
+    client = TestClient(main_module.app)
+    resp = client.post(
+        "/api/login",
+        json={
+            "username": main_module.settings.app_username,
+            "password": main_module.settings.app_password,
+        },
+    )
+    assert resp.status_code == 200
+    return client
 
 
 def parse_sse(body: str) -> list[tuple[str, dict]]:
@@ -573,6 +628,28 @@ def test_explicit_remember_is_stored_even_if_the_model_does_not_cooperate(
     assert "我是安徽医科大学的学生" not in system
 
 
+def test_explicit_secret_is_not_reported_as_saved(client, monkeypatch):
+    """说「记住密码…」时既不能落库，也不能告诉用户已记住。"""
+    monkeypatch.setattr(FakeChatClient, "parts", ("好的。",))
+    monkeypatch.setattr(main_module, "ChatClient", FakeChatClient)
+
+    with client.stream(
+        "POST", "/api/chat", json={"message": "记住：我的密码是 abc123"}
+    ) as resp:
+        events = parse_sse("".join(resp.iter_text()))
+
+    done = next(data for event, data in events if event == "done")
+    assert "remembered" not in done
+    assert done.get("memory_rejected") is True
+    assert client.get("/api/memory").json()["memories"] == []
+
+
+def test_whitespace_only_message_is_rejected(client):
+    resp = client.post("/api/chat", json={"message": "   "})
+    assert resp.status_code == 400
+    assert "不能为空" in resp.json()["detail"]
+
+
 def test_saved_memory_is_injected_into_the_system_prompt(client, monkeypatch):
     client.post("/api/memory", json={"text": "用户偏好简洁的回答"})
 
@@ -595,3 +672,145 @@ def test_memory_can_be_added_and_deleted_through_the_api(client):
     assert client.delete(f"/api/memory/{record['id']}").status_code == 200
     assert client.get("/api/memory").json()["memories"] == []
     assert client.delete(f"/api/memory/{record['id']}").status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# 视频：抽帧后当作图片送进对话
+# ---------------------------------------------------------------------------
+def _sample_video(tmp_path, seconds=9):
+    import subprocess
+
+    import imageio_ffmpeg
+
+    path = tmp_path / "clip.mp4"
+    subprocess.run(
+        [
+            imageio_ffmpeg.get_ffmpeg_exe(),
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"testsrc=duration={seconds}:size=320x180:rate=15",
+            "-pix_fmt",
+            "yuv420p",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    return path
+
+
+def _vision_settings():
+    return replace(
+        load_settings(),
+        vision_api_key="sk-" + "v" * 30,
+        vision_base_url="https://example.com/v1",
+        vision_model="vision-test",
+    )
+
+
+def test_upload_video_extracts_frames_and_serves_them(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(main_module, "settings", _vision_settings())
+    video = _sample_video(tmp_path)
+
+    resp = client.post(
+        "/api/upload", files={"file": ("clip.mp4", video.read_bytes(), "video/mp4")}
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["kind"] == "video"
+    assert body["frame_count"] == 8
+    assert len(body["frames"]) == 8
+
+    frame = client.get(f"/api/datasets/{body['dataset_id']}/{body['frames'][0]}")
+    assert frame.status_code == 200
+    assert frame.headers["content-type"] == "image/jpeg"
+
+
+def test_video_chat_sends_all_frames_to_the_vision_model(
+    client, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(main_module, "settings", _vision_settings())
+    video = _sample_video(tmp_path)
+    dataset_id = client.post(
+        "/api/upload", files={"file": ("clip.mp4", video.read_bytes(), "video/mp4")}
+    ).json()["dataset_id"]
+
+    FakeChatClient.seen = []
+    monkeypatch.setattr(main_module, "ChatClient", FakeChatClient)
+
+    with client.stream(
+        "POST", "/api/chat", json={"message": "视频里有什么？", "dataset_id": dataset_id}
+    ) as resp:
+        body = "".join(resp.iter_text())
+
+    events = parse_sse(body)
+    assert events[0][1]["route"] == "chat"
+    assert len(events[0][1]["image_urls"]) == 8
+
+    content = FakeChatClient.seen[-1][-1]["content"]
+    assert sum(1 for part in content if part["type"] == "image_url") == 8
+
+
+def test_video_needs_a_vision_key(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        main_module,
+        "settings",
+        replace(load_settings(), vision_api_key=""),
+    )
+    video = _sample_video(tmp_path)
+    dataset_id = client.post(
+        "/api/upload", files={"file": ("clip.mp4", video.read_bytes(), "video/mp4")}
+    ).json()["dataset_id"]
+
+    resp = client.post(
+        "/api/chat", json={"message": "视频里有什么？", "dataset_id": dataset_id}
+    )
+    assert resp.status_code == 503
+
+
+def test_ask_rejects_video_dataset(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(main_module, "settings", _vision_settings())
+    video = _sample_video(tmp_path)
+    dataset_id = client.post(
+        "/api/upload", files={"file": ("clip.mp4", video.read_bytes(), "video/mp4")}
+    ).json()["dataset_id"]
+
+    resp = client.post(
+        "/api/ask", json={"dataset_id": dataset_id, "question": "视频里有什么？"}
+    )
+    assert resp.status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# 历史会话列表 / 删除
+# ---------------------------------------------------------------------------
+def test_conversations_can_be_listed_and_deleted(client, monkeypatch):
+    FakeChatClient.seen = []
+    monkeypatch.setattr(main_module, "ChatClient", FakeChatClient)
+
+    ids = {}
+    for title in ("第一个会话", "第二个会话"):
+        with client.stream("POST", "/api/chat", json={"message": title}) as resp:
+            body = "".join(resp.iter_text())
+        ids[title] = parse_sse(body)[0][1]["conversation_id"]
+
+    listed = client.get("/api/conversations").json()["conversations"]
+    titles = {item["id"]: item["title"] for item in listed}
+    assert titles[ids["第一个会话"]] == "第一个会话"
+    assert titles[ids["第二个会话"]] == "第二个会话"
+    assert all(item["message_count"] == 2 for item in listed)
+
+    assert client.delete(f"/api/chat/{ids['第二个会话']}").status_code == 200
+    remaining = [
+        item["id"]
+        for item in client.get("/api/conversations").json()["conversations"]
+    ]
+    assert ids["第二个会话"] not in remaining
+    assert ids["第一个会话"] in remaining
+    assert client.get(f"/api/chat/{ids['第二个会话']}").status_code == 404
+    assert client.delete("/api/chat/not-a-valid-id").status_code == 404
